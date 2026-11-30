@@ -98,6 +98,7 @@ const LOGICLAB_SECTIONS: Record<string, string> = {
   rubros: "los rubros",
   precios: "los precios",
   "popup-qq": "el aviso de Qq",
+  "pie-qq": "el link a Qq del pie",
   "como-funciona": "Ver cómo funciona",
   "banner-black-friday": "el cartel de Black Friday",
   topbar: "botón de arriba",
