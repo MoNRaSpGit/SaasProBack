@@ -89,6 +89,12 @@ export class PeluqueriaController {
     return this.peluqueriaService.createReservation(slug, dto);
   }
 
+  // Publica a proposito y solo para la demo (ver listDemoReservations).
+  @Get("demo/reservations")
+  listDemoReservations() {
+    return this.peluqueriaService.listDemoReservations();
+  }
+
   @HttpCode(HttpStatus.OK)
   @Post("auth/login")
   async login(@Req() req: Request, @Body() dto: LoginPeluqueriaOwnerDto) {

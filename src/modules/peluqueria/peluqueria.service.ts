@@ -101,6 +101,22 @@ export class PeluqueriaService {
     return rows.map(mapRow);
   }
 
+  // Vista "Ver reservas" de la demo, SIN login (30/11/2026, pedido explicito,
+  // para mostrarla sin iniciar sesion). Atada al local "demo": ningun otro
+  // local se puede ver por aca. Solo de hoy en adelante y solo lectura.
+  async listDemoReservations(): Promise<PeluqueriaReservation[]> {
+    const salon = await this.getSalonRow("demo");
+    const rows = await this.databaseService.query<ReservationRow[]>(
+      `SELECT id, barber_id, peluquero, reservation_date, reservation_time, client_name, client_phone, created_at
+       FROM saas_peluqueria_reservations
+       WHERE salon_id = ? AND reservation_date >= ?
+       ORDER BY id DESC
+       LIMIT 50`,
+      [salon.id, montevideoNow().date]
+    );
+    return rows.map(mapRow);
+  }
+
   // Configuracion del dueño: sus peluqueros (tambien los desactivados) y el
   // horario. Siempre filtrado por el local del dueño que inicio sesion.
   async getAdminSettings(salonId: number): Promise<PeluqueriaAdminSettings> {
