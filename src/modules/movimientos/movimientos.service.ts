@@ -18,7 +18,9 @@ export type MovimientosDetailItem = {
   time: string;
   label: string;
   detail: string;
-  kind?: "credito" | "referido" | "llegada" | "accion";
+  kind?: "credito" | "referido" | "llegada" | "accion" | "mensaje";
+  // Mensaje de la web: WhatsApp que dejaron para responderles.
+  phone?: string;
   // Web de Logic Lab: lo que hizo esa persona, en orden.
   steps?: { time: string; text: string; strong?: boolean }[];
   key?: string;
@@ -123,6 +125,19 @@ const LOGICLAB_SECTIONS: Record<string, string> = {
   "rubro-corto": "botón del rubro",
   "otro-rubro": "no encontró su rubro",
   "black-friday": "cartel de Black Friday",
+  "mensaje-enviado": "dejó un mensaje",
+  "estrella-res-pedido": "vio pedido y comanda",
+  "estrella-res-delivery": "vio delivery",
+  "estrella-res-caja": "vio la caja del día",
+  "estrella-tur-link": "vio el link de reservas",
+  "estrella-tur-agenda": "vio la agenda",
+  "estrella-tur-profesionales": "vio profesionales",
+  "estrella-dis-pedido": "vio pedido desde la calle",
+  "estrella-dis-boleta": "vio boletas",
+  "estrella-dis-vendedores": "vio vendedores",
+  "estrella-agr-potreros": "vio traslados",
+  "estrella-agr-contabilidad": "vio contabilidad",
+  "estrella-agr-lluvias": "vio lluvias y sanidad",
   "pie-qq": "fue a Qq Digital (streaming)",
   volver: "volvió un paso",
   "no-encontre": "tocó «¿No encontraste tu rubro?»",
@@ -388,7 +403,10 @@ export class MovimientosService {
         ["saas_camiones_trips", "driver_paid_at"],
         ["saas_camiones_trips", "paid_at"]
       ],
-      logiclab: [["saas_logiclab_events", "occurred_at"]],
+      logiclab: [
+        ["saas_logiclab_events", "occurred_at"],
+        ["saas_logiclab_messages", "occurred_at"]
+      ],
       oriol: [
         ["saas_oriol_clientes", "created_at"],
         ["saas_oriol_pagos_credito", "fecha"],
@@ -466,7 +484,8 @@ export class MovimientosService {
       { label: "visitas", value: count(rows, "visit") },
       { label: "videos", value: count(rows, "ver_video") },
       { label: "precios", value: count(rows, "cotizador_abrir") },
-      { label: "WhatsApp", value: count(rows, ...LOGICLAB_CONTACT_EVENTS) }
+      { label: "WhatsApp", value: count(rows, ...LOGICLAB_CONTACT_EVENTS) },
+      { label: "mensajes", value: (await this.logiclabMessages(dayLabel)).length }
     ];
     const ranking: MovimientosRanking[] = Object.entries(LOGICLAB_RUBROS)
       .map(([key, label]) => {
@@ -494,8 +513,9 @@ export class MovimientosService {
   // persona. Si solo entro, no se destaca; si toco algo, se resalta y trae el
   // paso a paso.
   private async detailLogiclab(dayLabel?: string): Promise<MovimientosDetailItem[]> {
+    const messages = await this.logiclabMessages(dayLabel);
     const rows = (await this.loadLogiclab(dayLabel)).slice().reverse();
-    if (!rows.length) return [];
+    if (!rows.length) return messages;
     const returning = await this.logiclabReturning(dayLabel);
     const visitors = new Map<string, typeof rows>();
     for (const row of rows) {
@@ -542,7 +562,28 @@ export class MovimientosService {
         ...(actions.length || events.length > 2 ? { steps: steps.map((step, i) => ({ time: clock(events[i].when_raw), ...step })) } : {})
       };
     });
-    return people.reverse();
+    // Los mensajes van arriba de todo: son para responder.
+    return [...messages, ...people.reverse()];
+  }
+
+  private async logiclabMessages(dayLabel?: string): Promise<MovimientosDetailItem[]> {
+    const { start, end } = dayRangeUtc(dayLabel);
+    const rows = await this.databaseService
+      .query<(RowDataPacket & { id: number; when_raw: string; rubro: string | null; message: string; phone: string | null })[]>(
+        `SELECT id, DATE_FORMAT(occurred_at, '%Y-%m-%dT%H:%i:%s') AS when_raw, rubro, message, phone
+         FROM saas_logiclab_messages WHERE occurred_at >= ? AND occurred_at < ?
+         ORDER BY occurred_at DESC, id DESC`,
+        [start, end]
+      )
+      .catch(() => []);
+    return rows.map((row) => ({
+      time: formatMontevideoTime(row.when_raw),
+      label: "✉️ Mensaje de la web",
+      detail: [row.message, this.logiclabRubro(row.rubro), row.phone ? "" : "(no dejó número)"].filter(Boolean).join(" · "),
+      kind: "mensaje" as const,
+      key: `msj-${row.id}`,
+      ...(row.phone ? { phone: row.phone } : {})
+    }));
   }
 
   private logiclabRubro(key: string | null) {

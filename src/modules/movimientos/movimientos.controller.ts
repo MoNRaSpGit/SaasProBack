@@ -1,8 +1,10 @@
-import { BadRequestException, Controller, Get, Param, Query } from "@nestjs/common";
+import { BadRequestException, Controller, Get, Param, Query, UseGuards } from "@nestjs/common";
+import { MovimientosGuard } from "./movimientos-auth";
 import { isValidDayLabel } from "./movimientos.dateUtils";
 import { MovimientosService } from "./movimientos.service";
 
 @Controller("movimientos")
+@UseGuards(MovimientosGuard)
 export class MovimientosController {
   constructor(private readonly movimientosService: MovimientosService) {}
 

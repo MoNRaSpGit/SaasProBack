@@ -1,5 +1,6 @@
-import { Body, Controller, HttpCode, HttpStatus, Post, Req } from "@nestjs/common";
+import { Body, Controller, HttpCode, HttpException, HttpStatus, Post, Req } from "@nestjs/common";
 import type { Request } from "express";
+import { CreateLogiclabMessageDto } from "./dto/create-logiclab-message.dto";
 import { TrackLogiclabEventDto } from "./dto/track-logiclab-event.dto";
 import { LogiclabVisitsService } from "./logiclab-visits.service";
 
@@ -32,9 +33,37 @@ function getClientIp(req: Request): string {
   return first || req.ip || "desconocida";
 }
 
+// Mensajes: pocos por hora y por conexion.
+const MESSAGE_LIMIT = 5;
+const messagesByIp = new Map<string, number[]>();
+
+function isMessageAllowed(ip: string): boolean {
+  const now = Date.now();
+  const recent = (messagesByIp.get(ip) ?? []).filter((timestamp) => now - timestamp < TRACK_WINDOW_MS);
+  if (recent.length >= MESSAGE_LIMIT) return false;
+  recent.push(now);
+  messagesByIp.set(ip, recent);
+  if (messagesByIp.size > 2000) messagesByIp.clear();
+  return true;
+}
+
 @Controller("logiclab")
 export class LogiclabController {
   constructor(private readonly visitsService: LogiclabVisitsService) {}
+
+  @HttpCode(HttpStatus.OK)
+  @Post("messages")
+  async createMessage(@Req() req: Request, @Body() dto: CreateLogiclabMessageDto) {
+    // A un robot se le responde bien, pero no se guarda nada.
+    if (dto.website) return { ok: true };
+    // Detras del proxy de Render req.ip es igual para todos; el tope diario
+    // del servicio cubre a quien falsee la cabecera.
+    const ip = getClientIp(req);
+    if (!isMessageAllowed(ip) || !(await this.visitsService.saveMessage(dto, ip))) {
+      throw new HttpException("Recibimos muchos mensajes seguidos. Probá más tarde.", HttpStatus.TOO_MANY_REQUESTS);
+    }
+    return { ok: true };
+  }
 
   // Siempre 200, igual que el de qq: nunca puede molestar al visitante de
   // la landing ni hacer que la pagina muestre un error por esto.
