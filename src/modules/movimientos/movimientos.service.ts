@@ -106,7 +106,16 @@ const LOGICLAB_SECTIONS: Record<string, string> = {
   closing: "botón del final",
   floating: "botón flotante",
   custom: "plan a medida",
-  rubro: "desde un video"
+  rubro: "eligió el rubro",
+  "estrella-escaner": "vio el escáner",
+  "estrella-cuenta": "vio cuenta corriente",
+  "estrella-panel": "vio el panel",
+  "estrella-vencimientos": "vio vencimientos",
+  "estrella-ingreso": "vio el ingreso con celular",
+  "estrella-mensaje": "vio el WhatsApp armado",
+  "rubro-corto": "botón del rubro",
+  "otro-rubro": "no encontró su rubro",
+  "black-friday": "cartel de Black Friday"
 };
 
 // Cada tabla de auditoria de este monorepo tiene sus propias columnas (no
@@ -431,7 +440,7 @@ export class MovimientosService {
     const stats: MovimientosStat[] = [
       { label: "visitas", value: count(rows, "visit") },
       { label: "videos", value: count(rows, "ver_video") },
-      { label: "cotizador", value: count(rows, "cotizador_abrir") },
+      { label: "precios", value: count(rows, "cotizador_abrir") },
       { label: "WhatsApp", value: count(rows, ...LOGICLAB_CONTACT_EVENTS) }
     ];
     const ranking: MovimientosRanking[] = Object.entries(LOGICLAB_RUBROS)
@@ -439,8 +448,10 @@ export class MovimientosService {
         const ofRubro = rows.filter((row) => row.rubro?.toLowerCase() === key);
         return {
           label,
-          videos: count(ofRubro, "ver_video"),
-          completed: count(ofRubro, "video_completo"),
+          // (30/11, recorrido nuevo) videos = veces que eligieron el rubro;
+          // completed = veces que abrieron el video.
+          videos: ofRubro.filter((row) => row.event === "clic" && row.section === "rubro").length,
+          completed: count(ofRubro, "ver_video"),
           quotes: count(ofRubro, "cotizador_abrir"),
           whatsapp: count(ofRubro, ...LOGICLAB_CONTACT_EVENTS)
         };
@@ -469,10 +480,13 @@ export class MovimientosService {
       ver_video: (row) => ["Abrió un video", rubro(row.rubro)],
       video_completo: (row) => ["Vio un video entero", rubro(row.rubro)],
       ver_seccion: (row) => ["Recorrió", `Llegó a ${section(row.section)}`],
-      clic: (row) => ["Tocó un botón", section(row.section)],
+      clic: (row) =>
+        row.section === "rubro"
+          ? ["Eligió un rubro", rubro(row.rubro)]
+          : ["Tocó un botón", [rubro(row.rubro), section(row.section)].filter(Boolean).join(" · ")],
       wa_click: (row) => ["Tocó WhatsApp", [rubro(row.rubro), section(row.section)].filter(Boolean).join(" · ")],
-      cotizador_abrir: (row) => ["Abrió el cotizador", rubro(row.rubro)],
-      cotizador_enviar: (row) => ["Envió un presupuesto", [rubro(row.rubro), row.plan ? `plan ${row.plan}` : ""].filter(Boolean).join(" · ")]
+      cotizador_abrir: (row) => ["Vio los precios", rubro(row.rubro)],
+      cotizador_enviar: (row) => ["Pidió un plan", [rubro(row.rubro), row.plan ? `plan ${row.plan}` : ""].filter(Boolean).join(" · ")]
     };
     return rows.map((row) => {
       const [label, what] = describe[row.event]?.(row) ?? [row.event, ""];
