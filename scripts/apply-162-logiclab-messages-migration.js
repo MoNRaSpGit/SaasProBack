@@ -30,7 +30,6 @@ async function main() {
       [await bcrypt.hash(password, 12)]
     );
     await connection.query("DELETE FROM saas_movimientos_sessions");
-    await connection.query("DELETE FROM saas_movimientos_push").catch(() => {});
     console.log("clave de Movimientos guardada");
   }
   await connection.end();

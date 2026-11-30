@@ -1,6 +1,5 @@
 import { Body, Controller, HttpCode, HttpException, HttpStatus, Post, Req } from "@nestjs/common";
 import type { Request } from "express";
-import { MovimientosPushService } from "../movimientos/movimientos-push.service";
 import { CreateLogiclabMessageDto } from "./dto/create-logiclab-message.dto";
 import { TrackLogiclabEventDto } from "./dto/track-logiclab-event.dto";
 import { LogiclabVisitsService } from "./logiclab-visits.service";
@@ -50,10 +49,7 @@ function isMessageAllowed(ip: string): boolean {
 
 @Controller("logiclab")
 export class LogiclabController {
-  constructor(
-    private readonly visitsService: LogiclabVisitsService,
-    private readonly pushService: MovimientosPushService
-  ) {}
+  constructor(private readonly visitsService: LogiclabVisitsService) {}
 
   @HttpCode(HttpStatus.OK)
   @Post("messages")
@@ -66,8 +62,6 @@ export class LogiclabController {
     if (!isMessageAllowed(ip) || !(await this.visitsService.saveMessage(dto, ip))) {
       throw new HttpException("Recibimos muchos mensajes seguidos. Probá más tarde.", HttpStatus.TOO_MANY_REQUESTS);
     }
-    // Sin esperar: quien escribe no tiene que aguardar el aviso.
-    void this.pushService.notifyNewMessage();
     return { ok: true };
   }
 
