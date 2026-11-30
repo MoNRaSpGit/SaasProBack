@@ -513,7 +513,7 @@ export class MovimientosService {
   // persona. Si solo entro, no se destaca; si toco algo, se resalta y trae el
   // paso a paso.
   private async detailLogiclab(dayLabel?: string): Promise<MovimientosDetailItem[]> {
-    const messages = await this.logiclabMessages(dayLabel);
+    const messages = await this.logiclabMessages(dayLabel, true);
     const rows = (await this.loadLogiclab(dayLabel)).slice().reverse();
     if (!rows.length) return messages;
     const returning = await this.logiclabReturning(dayLabel);
@@ -566,12 +566,14 @@ export class MovimientosService {
     return [...messages, ...people.reverse()];
   }
 
-  private async logiclabMessages(dayLabel?: string): Promise<MovimientosDetailItem[]> {
+  // includeUnseen: mirando HOY tambien salen los de otros dias sin ver.
+  private async logiclabMessages(dayLabel?: string, includeUnseen = false): Promise<MovimientosDetailItem[]> {
     const { start, end } = dayRangeUtc(dayLabel);
+    const unseen = includeUnseen && end > new Date().toISOString().slice(0, 19).replace("T", " ") ? " OR seen_at IS NULL" : "";
     const rows = await this.databaseService
       .query<(RowDataPacket & { id: number; when_raw: string; rubro: string | null; message: string; phone: string | null })[]>(
         `SELECT id, DATE_FORMAT(occurred_at, '%Y-%m-%dT%H:%i:%s') AS when_raw, rubro, message, phone
-         FROM saas_logiclab_messages WHERE occurred_at >= ? AND occurred_at < ?
+         FROM saas_logiclab_messages WHERE (occurred_at >= ? AND occurred_at < ?)${unseen}
          ORDER BY occurred_at DESC, id DESC`,
         [start, end]
       )
