@@ -87,7 +87,7 @@ const REFERRAL_TAG = "[LL]";
 const LOGICLAB_CONTACT_EVENTS = ["wa_click", "cotizador_enviar"];
 const LOGICLAB_RUBROS: Record<string, string> = {
   generico: "Video principal",
-  almacen: "Comercio (almacén)",
+  almacen: "Comercio",
   reservas: "Turnos y reservas",
   restaurante: "Restaurante",
   gimnasio: "Gimnasio",
