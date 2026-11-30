@@ -14,7 +14,15 @@ export type MovimientosRanking = { label: string; videos: number; completed: num
 // Que paso en el dia, agrupado ("Venta" x2, "Pago de cuenta" x1).
 export type MovimientosBreakdown = { label: string; count: number; kind?: MovimientosDetailItem["kind"] };
 // kind: movimientos que la app resalta con otro color (hoy solo ventas a credito).
-export type MovimientosDetailItem = { time: string; label: string; detail: string; kind?: "credito" | "referido" | "llegada" };
+export type MovimientosDetailItem = {
+  time: string;
+  label: string;
+  detail: string;
+  kind?: "credito" | "referido" | "llegada" | "accion";
+  // Web de Logic Lab: lo que hizo esa persona, en orden.
+  steps?: { time: string; text: string; strong?: boolean }[];
+  key?: string;
+};
 
 // Gym: cada workspace es un cliente (gimnasio). Los de demo y el
 // "public" (pruebas internas) van juntos en "Otros".
@@ -98,7 +106,6 @@ const LOGICLAB_SECTIONS: Record<string, string> = {
   rubros: "los rubros",
   precios: "los precios",
   "popup-qq": "el aviso de Qq",
-  "pie-qq": "el link a Qq del pie",
   "como-funciona": "Ver cómo funciona",
   "banner-black-friday": "el cartel de Black Friday",
   topbar: "botón de arriba",
@@ -115,7 +122,16 @@ const LOGICLAB_SECTIONS: Record<string, string> = {
   "estrella-mensaje": "vio el WhatsApp armado",
   "rubro-corto": "botón del rubro",
   "otro-rubro": "no encontró su rubro",
-  "black-friday": "cartel de Black Friday"
+  "black-friday": "cartel de Black Friday",
+  "pie-qq": "fue a Qq Digital (streaming)",
+  volver: "volvió un paso",
+  "no-encontre": "tocó «¿No encontraste tu rubro?»",
+  "otra-cosa": "tocó «¿Precisás otra cosa?»",
+  instagram: "fue a Instagram",
+  preguntas: "preguntas frecuentes",
+  clientes: "los clientes",
+  salio: "Salió de la página",
+  volvio: "Volvió a la página"
 };
 
 // Cada tabla de auditoria de este monorepo tiene sus propias columnas (no
@@ -421,9 +437,18 @@ export class MovimientosService {
     const { start, end } = dayRangeUtc(dayLabel);
     return this.databaseService
       .query<
-        (RowDataPacket & { when_raw: string; event: string; rubro: string | null; section: string | null; plan: string | null; src: string | null; visitor_id: string })[]
+        (RowDataPacket & {
+          when_raw: string;
+          event: string;
+          rubro: string | null;
+          section: string | null;
+          plan: string | null;
+          src: string | null;
+          visitor_id: string;
+          visitor_hash: string;
+        })[]
       >(
-        `SELECT DATE_FORMAT(occurred_at, '%Y-%m-%dT%H:%i:%s') AS when_raw, event, rubro, section, plan, src, visitor_id
+        `SELECT DATE_FORMAT(occurred_at, '%Y-%m-%dT%H:%i:%s') AS when_raw, event, rubro, section, plan, src, visitor_id, visitor_hash
          FROM saas_logiclab_events WHERE occurred_at >= ? AND occurred_at < ?
          ORDER BY occurred_at DESC, id DESC`,
         [start, end]
@@ -465,42 +490,105 @@ export class MovimientosService {
     };
   }
 
+  // (30/11/2026, pedido explicito: "como Google Analytics") Una fila por
+  // persona. Si solo entro, no se destaca; si toco algo, se resalta y trae el
+  // paso a paso.
   private async detailLogiclab(dayLabel?: string): Promise<MovimientosDetailItem[]> {
-    const rows = await this.loadLogiclab(dayLabel);
-    // "Persona N" por orden de llegada en el dia, para seguir su recorrido.
-    // (El identificador dura mientras la pagina esta abierta.)
-    const people = new Map<string, number>();
-    for (const row of [...rows].reverse()) {
-      if (!people.has(row.visitor_id)) people.set(row.visitor_id, people.size + 1);
+    const rows = (await this.loadLogiclab(dayLabel)).slice().reverse();
+    if (!rows.length) return [];
+    const returning = await this.logiclabReturning(dayLabel);
+    const visitors = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const list = visitors.get(row.visitor_id) ?? [];
+      list.push(row);
+      visitors.set(row.visitor_id, list);
     }
-    const rubro = (key: string | null) => (key ? (LOGICLAB_RUBROS[key.toLowerCase()] ?? key) : "");
-    const section = (key: string | null) => (key ? (LOGICLAB_SECTIONS[key] ?? key) : "");
-    const describe: Record<string, (row: (typeof rows)[number]) => [string, string]> = {
-      visit: (row) => ["Entró a la web", row.src && row.src !== "ref-qq" ? `desde ${row.src}` : ""],
-      ver_video: (row) => ["Abrió un video", rubro(row.rubro)],
-      video_completo: (row) => ["Vio un video entero", rubro(row.rubro)],
-      ver_seccion: (row) => ["Recorrió", `Llegó a ${section(row.section)}`],
-      clic: (row) =>
-        row.section === "rubro"
-          ? ["Eligió un rubro", rubro(row.rubro)]
-          : ["Tocó un botón", [rubro(row.rubro), section(row.section)].filter(Boolean).join(" · ")],
-      wa_click: (row) => ["Tocó WhatsApp", [rubro(row.rubro), section(row.section)].filter(Boolean).join(" · ")],
-      cotizador_abrir: (row) => ["Vio los precios", rubro(row.rubro)],
-      cotizador_enviar: (row) => ["Pidió un plan", [rubro(row.rubro), row.plan ? `plan ${row.plan}` : ""].filter(Boolean).join(" · ")]
-    };
-    return rows.map((row) => {
-      const [label, what] = describe[row.event]?.(row) ?? [row.event, ""];
-      const fromQq = row.src === "ref-qq";
-      const detail = [`Persona ${people.get(row.visitor_id)}`, what, fromQq ? "desde QQ Digital" : ""].filter(Boolean).join(" · ");
-      const time = formatMontevideoTime(row.when_raw);
-      if (fromQq && LOGICLAB_CONTACT_EVENTS.includes(row.event)) {
-        return { time, label: "⭐ Posible venta desde QQ Digital · WhatsApp", detail, kind: "referido" as const };
-      }
-      if (fromQq && row.event === "visit") {
-        return { time, label: "➜ Llegó desde QQ Digital", detail, kind: "llegada" as const };
-      }
-      return { time, label, detail };
+
+    const clock = (utc: string) =>
+      new Date(`${utc}Z`).toLocaleTimeString("es-UY", { timeZone: "America/Montevideo", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+
+    const people = [...visitors.values()].map((events, index) => {
+      const steps = events.map((event) => this.logiclabStep(event));
+      // Entrar, salir, volver y bajar por la pagina no son "hacer algo".
+      const actions = events.filter(
+        (event) => !["visit", "ver_seccion"].includes(event.event) && !["salio", "volvio", "volver"].includes(event.section ?? "")
+      );
+      const first = events[0];
+      const fromQq = events.some((event) => event.src === "ref-qq");
+      const contacted = events.some((event) => LOGICLAB_CONTACT_EVENTS.includes(event.event));
+      const seconds = Math.round((Date.parse(`${events[events.length - 1].when_raw}Z`) - Date.parse(`${first.when_raw}Z`)) / 1000);
+      const stayed = seconds >= 60 ? `${Math.floor(seconds / 60)} min ${seconds % 60} s` : `${seconds} s`;
+      const rubros = [...new Set(actions.map((event) => this.logiclabRubro(event.rubro)).filter(Boolean))];
+
+      const label = contacted ? "Tocó WhatsApp" : actions.length ? "Entró e hizo algo" : "Entró a la web";
+      const detail = [
+        `Persona ${index + 1}`,
+        returning.has(first.visitor_hash) ? "ya había entrado antes" : "primera vez",
+        rubros.join(" y "),
+        actions.length ? `${actions.length} ${actions.length === 1 ? "acción" : "acciones"}` : "",
+        seconds > 0 ? stayed : "",
+        fromQq ? "desde QQ Digital" : ""
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const kind: MovimientosDetailItem["kind"] = contacted && fromQq ? "referido" : actions.length ? "accion" : fromQq ? "llegada" : undefined;
+      return {
+        time: formatMontevideoTime(first.when_raw),
+        label,
+        detail,
+        key: first.visitor_id,
+        ...(kind ? { kind } : {}),
+        // Solo los que hicieron algo se pueden abrir.
+        ...(actions.length || events.length > 2 ? { steps: steps.map((step, i) => ({ time: clock(events[i].when_raw), ...step })) } : {})
+      };
     });
+    return people.reverse();
+  }
+
+  private logiclabRubro(key: string | null) {
+    return key ? (LOGICLAB_RUBROS[key.toLowerCase()] ?? key) : "";
+  }
+
+  private logiclabStep(row: { event: string; rubro: string | null; section: string | null; plan: string | null }): { text: string; strong?: boolean } {
+    const rubro = this.logiclabRubro(row.rubro);
+    const section = row.section ? (LOGICLAB_SECTIONS[row.section] ?? row.section) : "";
+    const join = (...parts: string[]) => parts.filter(Boolean).join(" · ");
+    switch (row.event) {
+      case "visit":
+        return { text: "Entró a la web" };
+      case "ver_video":
+        return { text: join("Abrió el video", rubro) };
+      case "video_completo":
+        return { text: join("Vio el video entero", rubro) };
+      case "ver_seccion":
+        return { text: `Bajó hasta ${section}` };
+      case "wa_click":
+        return { text: join("Tocó WhatsApp", rubro, section), strong: true };
+      case "cotizador_abrir":
+        return { text: join("Vio los precios", rubro) };
+      case "cotizador_enviar":
+        return { text: join(`Pidió el plan ${row.plan ?? ""} por WhatsApp`, rubro), strong: true };
+      case "clic":
+        if (row.section === "rubro") return { text: `Eligió ${rubro}` };
+        if (row.section === "salio" || row.section === "volvio") return { text: section };
+        return { text: join(section.charAt(0).toUpperCase() + section.slice(1), rubro) };
+      default:
+        return { text: row.event };
+    }
+  }
+
+  // Quienes (por el hash de su conexion) ya habian entrado antes de ese dia.
+  private async logiclabReturning(dayLabel?: string): Promise<Set<string>> {
+    const { start, end } = dayRangeUtc(dayLabel);
+    const rows = await this.databaseService
+      .query<(RowDataPacket & { visitor_hash: string })[]>(
+        `SELECT DISTINCT old.visitor_hash FROM saas_logiclab_events old
+         WHERE old.occurred_at < ? AND old.visitor_hash IN
+           (SELECT visitor_hash FROM saas_logiclab_events WHERE occurred_at >= ? AND occurred_at < ?)`,
+        [start, start, end]
+      )
+      .catch(() => []);
+    return new Set(rows.map((row) => row.visitor_hash));
   }
 
   async getDetail(appKey: string, dayLabel?: string, client?: string): Promise<MovimientosDetailItem[]> {
