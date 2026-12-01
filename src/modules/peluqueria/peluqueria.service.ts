@@ -209,6 +209,28 @@ export class PeluqueriaService {
     return this.reserve(rows[0], dto, true);
   }
 
+  // Cancelar un turno: lo borra (el horario vuelve a quedar libre). Solo si es
+  // del local del dueño que inicio sesion.
+  async cancelOwnerReservation(salonId: number, reservationId: number): Promise<{ ok: true }> {
+    const rows = await this.databaseService.query<(RowDataPacket & { client_id: number | null })[]>(
+      `SELECT client_id FROM saas_peluqueria_reservations WHERE id = ? AND salon_id = ? LIMIT 1`,
+      [reservationId, salonId]
+    );
+    if (!rows[0]) throw new NotFoundException("Ese turno ya no existe.");
+    const result = await this.databaseService.execute<ResultSetHeader>(
+      `DELETE FROM saas_peluqueria_reservations WHERE id = ? AND salon_id = ?`,
+      [reservationId, salonId]
+    );
+    // La visita no cuenta en la ficha del cliente.
+    if (result.affectedRows === 1 && rows[0].client_id) {
+      await this.databaseService.execute(
+        `UPDATE saas_peluqueria_clients SET visits = GREATEST(visits - 1, 0) WHERE id = ? AND salon_id = ?`,
+        [rows[0].client_id, salonId]
+      );
+    }
+    return { ok: true };
+  }
+
   // byOwner: el celular es opcional y puede anotar un horario de hoy que ya
   // empezo (alguien que cayo sin reservar). El resto de las reglas es igual.
   private async reserve(

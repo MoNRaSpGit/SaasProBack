@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Headers,
   HttpCode,
@@ -134,6 +135,12 @@ export class PeluqueriaController {
   async createOwnerReservation(@Headers("authorization") authorization: string | undefined, @Body() dto: CreatePeluqueriaOwnerReservationDto) {
     const owner = await this.requireOwner(authorization);
     return this.peluqueriaService.createOwnerReservation(owner.salonId, dto);
+  }
+
+  @Delete("admin/reservations/:id")
+  async cancelOwnerReservation(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number) {
+    const owner = await this.requireOwner(authorization);
+    return this.peluqueriaService.cancelOwnerReservation(owner.salonId, id);
   }
 
   @Get("admin/settings")
