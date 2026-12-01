@@ -45,7 +45,7 @@ const RESERVAS_TEST_SLUGS = [
   "9zxttne2he", // Lo de Ana
   "sgnk6enw2w" // Peluqueria de Juan (turnos de ejemplo)
 ];
-const RESERVAS_CLIENT_LABELS: Record<string, string> = { olympia: "Olympia" };
+const RESERVAS_CLIENT_LABELS: Record<string, string> = { olympia: "Olympia (Matías)" };
 // Lista fija de arriba (nunca del pedido), para el "ultimo movimiento".
 const RESERVAS_REAL_SALONS_SQL = `SELECT id FROM saas_peluqueria_salons WHERE slug NOT IN (${RESERVAS_TEST_SLUGS.map((slug) => `'${slug}'`).join(", ")})`;
 
@@ -435,7 +435,8 @@ export class MovimientosService {
       reservas: [
         ["saas_peluqueria_reservations", "created_at", `client_phone NOT LIKE '0990000%' AND salon_id IN (${RESERVAS_REAL_SALONS_SQL})`],
         ["saas_peluqueria_clients", "created_at", `phone_norm NOT LIKE '0990000%' AND salon_id IN (${RESERVAS_REAL_SALONS_SQL})`],
-        ["saas_peluqueria_sessions", "created_at", `user_id IN (SELECT id FROM saas_peluqueria_users WHERE salon_id IN (${RESERVAS_REAL_SALONS_SQL}))`]
+        ["saas_peluqueria_sessions", "created_at", `user_id IN (SELECT id FROM saas_peluqueria_users WHERE salon_id IN (${RESERVAS_REAL_SALONS_SQL}))`],
+        ["saas_peluqueria_events", "occurred_at", `salon_id IN (${RESERVAS_REAL_SALONS_SQL})`]
       ]
     };
     const audit = SQL_AUDIT_TABLES[key as keyof typeof SQL_AUDIT_TABLES];
@@ -749,12 +750,12 @@ export class MovimientosService {
       }))
       .sort((a, b) => a.label.localeCompare(b.label, "es"));
     const others = events.filter((event) => RESERVAS_TEST_SLUGS.includes(event.slug)).length;
-    return [...clients, { key: GYM_OTHERS_KEY, label: "Otros (demos y pruebas)", count: others }];
+    return [...clients, { key: GYM_OTHERS_KEY, label: "Admin (nosotros)", count: others }];
   }
 
   private async reservasEvents(dayLabel?: string) {
     const { start, end } = dayRangeUtc(dayLabel);
-    const [reservations, clients, logins] = await Promise.all([
+    const [reservations, clients, logins, taps] = await Promise.all([
       this.databaseService.query<(RowDataPacket & { t: string; slug: string; salon: string; peluquero: string; client_name: string; turno: string; hora: string })[]>(
         `SELECT DATE_FORMAT(r.created_at, '%Y-%m-%dT%H:%i:%s') AS t, s.slug, s.name AS salon, r.peluquero, r.client_name,
                 DATE_FORMAT(r.reservation_date, '%d/%m') AS turno, r.reservation_time AS hora
@@ -775,9 +776,20 @@ export class MovimientosService {
          JOIN saas_peluqueria_salons s ON s.id = u.salon_id
          WHERE se.created_at >= ? AND se.created_at < ?`,
         [start, end]
+      ),
+      // Toques del dueño: copiar su link o mandarlo por WhatsApp.
+      this.databaseService.query<(RowDataPacket & { t: string; slug: string; salon: string; username: string; event: string })[]>(
+        `SELECT DATE_FORMAT(e.occurred_at, '%Y-%m-%dT%H:%i:%s') AS t, s.slug, s.name AS salon, u.username, e.event
+         FROM saas_peluqueria_events e
+         JOIN saas_peluqueria_salons s ON s.id = e.salon_id
+         JOIN saas_peluqueria_users u ON u.id = e.user_id
+         WHERE e.occurred_at >= ? AND e.occurred_at < ?`,
+        [start, end]
       )
     ]);
+    const TAP_LABELS: Record<string, string> = { copy_link: "Copió el link", share_whatsapp: "Mandó el link por WhatsApp" };
     return [
+      ...taps.map((row) => ({ t: row.t, slug: row.slug, salon: row.salon, label: TAP_LABELS[row.event] ?? row.event, detail: row.username })),
       ...reservations.map((row) => ({
         t: row.t,
         slug: row.slug,

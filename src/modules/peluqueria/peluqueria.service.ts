@@ -133,6 +133,12 @@ export class PeluqueriaService {
     };
   }
 
+  // Para contar en Movimientos (salon y usuario salen de la sesion).
+  async recordOwnerEvent(salonId: number, userId: number, event: string): Promise<{ ok: true }> {
+    await this.databaseService.execute(`INSERT INTO saas_peluqueria_events (salon_id, user_id, event) VALUES (?, ?, ?)`, [salonId, userId, event]);
+    return { ok: true };
+  }
+
   async saveSchedule(salonId: number, dto: SavePeluqueriaScheduleDto): Promise<PeluqueriaAdminSettings> {
     const result = validateScheduleInput({ slotMinutes: dto.slotMinutes, days: dto.days });
     if ("error" in result) throw new BadRequestException(result.error);

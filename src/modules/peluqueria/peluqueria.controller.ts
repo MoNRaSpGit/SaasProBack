@@ -18,6 +18,7 @@ import {
   UnauthorizedException
 } from "@nestjs/common";
 import type { Request } from "express";
+import { CreatePeluqueriaOwnerEventDto } from "./dto/create-owner-event.dto";
 import { CreatePeluqueriaOwnerReservationDto } from "./dto/create-owner-reservation.dto";
 import { CreatePeluqueriaReservationDto } from "./dto/create-peluqueria-reservation.dto";
 import { CreatePeluqueriaBarberDto, UpdatePeluqueriaBarberDto } from "./dto/peluqueria-barber.dto";
@@ -141,6 +142,13 @@ export class PeluqueriaController {
   async cancelOwnerReservation(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number) {
     const owner = await this.requireOwner(authorization);
     return this.peluqueriaService.cancelOwnerReservation(owner.salonId, id);
+  }
+
+  @HttpCode(HttpStatus.OK)
+  @Post("admin/events")
+  async recordOwnerEvent(@Headers("authorization") authorization: string | undefined, @Body() dto: CreatePeluqueriaOwnerEventDto) {
+    const owner = await this.requireOwner(authorization);
+    return this.peluqueriaService.recordOwnerEvent(owner.salonId, owner.id, dto.event);
   }
 
   @Get("admin/settings")
