@@ -58,7 +58,7 @@ export class EmeService {
   }
 
   private async buildState(ws: number) {
-    const [categories, products, ingredients, couriers, clients, payments, orders, items, mods] = await Promise.all([
+    const [categories, products, ingredients, couriers, clients, payments, orders, items, mods, stockRows] = await Promise.all([
       this.databaseService.query<(RowDataPacket & { id: number; name: string })[]>(`SELECT id, name FROM saas_eme_categories WHERE workspace_id = ? ORDER BY position, id`, [ws]),
       this.databaseService.query<(RowDataPacket & { id: string; category: string; name: string; price: string; cost: string; emoji: string })[]>(
         `SELECT p.id, c.name AS category, p.name, p.price, p.cost, p.emoji
@@ -99,8 +99,15 @@ export class EmeService {
          FROM saas_eme_order_item_mods m JOIN saas_eme_order_items i ON i.id = m.item_id JOIN saas_eme_orders o ON o.id = i.order_id
          WHERE o.workspace_id = ? AND o.created_at >= ${ORDER_WINDOW} ORDER BY m.id`,
         [ws]
+      ),
+      // Stock de bebidas (01/12/2026): suma de movimientos por producto.
+      this.databaseService.query<(RowDataPacket & { product_id: string; qty: string })[]>(
+        `SELECT product_id, SUM(delta) AS qty FROM saas_eme_stock_moves WHERE workspace_id = ? GROUP BY product_id`,
+        [ws]
       )
     ]);
+    const stock: Record<string, number> = {};
+    for (const row of stockRows) stock[row.product_id] = Number(row.qty);
 
     const ingredientsByProduct = new Map<string, string[]>();
     for (const row of ingredients) ingredientsByProduct.set(row.product_id, [...(ingredientsByProduct.get(row.product_id) ?? []), row.name]);
@@ -131,6 +138,7 @@ export class EmeService {
     }
 
     return {
+      stock,
       categories: categories.map((row) => row.name),
       products: products.map((row) => ({
         id: row.id,
@@ -203,6 +211,65 @@ export class EmeService {
     }
   }
 
+  // ---------------- Stock de bebidas (01/12/2026) ----------------
+  // Se controlan los productos de la categoria "Bebidas". El stock de un producto es
+  // la suma de sus movimientos. Los de un pedido se reajustan solos (idempotente):
+  // lo que el pedido deberia haber descontado menos lo que ya descontó. Un pedido
+  // anulado/rechazado devuelve todo. Nunca bloquea una venta: puede quedar en negativo.
+  private async syncOrderStock(connection: PoolConnection, ws: number, orderId: string) {
+    const [orderRows] = await connection.query<(RowDataPacket & { status: string })[]>(`SELECT status FROM saas_eme_orders WHERE id = ? AND workspace_id = ?`, [orderId, ws]);
+    if (!orderRows[0]) return;
+    const wanted = new Map<string, number>();
+    if (orderRows[0].status !== "rechazado") {
+      const [lines] = await connection.query<(RowDataPacket & { product_id: string; qty: string })[]>(
+        `SELECT i.product_id, SUM(i.qty) AS qty
+         FROM saas_eme_order_items i
+         JOIN saas_eme_products p ON p.id = i.product_id
+         JOIN saas_eme_categories c ON c.id = p.category_id
+         WHERE i.order_id = ? AND LOWER(c.name) = 'bebidas'
+         GROUP BY i.product_id`,
+        [orderId]
+      );
+      for (const row of lines) wanted.set(row.product_id, -Number(row.qty));
+    }
+    const [done] = await connection.query<(RowDataPacket & { product_id: string; delta: string })[]>(
+      `SELECT product_id, SUM(delta) AS delta FROM saas_eme_stock_moves WHERE order_id = ? GROUP BY product_id`,
+      [orderId]
+    );
+    const applied = new Map<string, number>();
+    for (const row of done) applied.set(row.product_id, Number(row.delta));
+    const reason = orderRows[0].status === "rechazado" ? "anulacion" : applied.size > 0 ? "edicion" : "venta";
+    for (const productId of new Set([...wanted.keys(), ...applied.keys()])) {
+      const diff = (wanted.get(productId) ?? 0) - (applied.get(productId) ?? 0);
+      if (diff !== 0) {
+        await connection.query(`INSERT INTO saas_eme_stock_moves (workspace_id, product_id, delta, reason, order_id) VALUES (?, ?, ?, ?, ?)`, [ws, productId, diff, reason, orderId]);
+      }
+    }
+  }
+
+  // "Editar" de la pestaña Stock: la clienta cuenta y dice cuantas hay. Se guarda
+  // como un movimiento "ajuste" por la diferencia.
+  async setStock(ws: number, productId: string, qty: number): Promise<EmeStateResponse> {
+    await this.databaseService.withTransaction(async (connection) => {
+      const [found] = await connection.query<RowDataPacket[]>(
+        `SELECT p.id FROM saas_eme_products p JOIN saas_eme_categories c ON c.id = p.category_id
+         WHERE p.id = ? AND p.active = 1 AND p.workspace_id = ? AND LOWER(c.name) = 'bebidas'`,
+        [productId, ws]
+      );
+      if (!found[0]) throw new NotFoundException("Esa bebida no existe.");
+      const [current] = await connection.query<(RowDataPacket & { qty: string | null })[]>(
+        `SELECT SUM(delta) AS qty FROM saas_eme_stock_moves WHERE workspace_id = ? AND product_id = ? FOR UPDATE`,
+        [ws, productId]
+      );
+      const diff = qty - Number(current[0]?.qty ?? 0);
+      if (diff !== 0) {
+        await connection.query(`INSERT INTO saas_eme_stock_moves (workspace_id, product_id, delta, reason) VALUES (?, ?, ?, 'ajuste')`, [ws, productId, diff]);
+        await this.bump(ws, connection);
+      }
+    });
+    return this.fresh(ws);
+  }
+
   // Editar pedido (20/11/2026): reemplaza los productos y recalcula total y costo.
   // No se puede editar un pedido rechazado/anulado.
   async editOrder(ws: number, id: string, dto: EditEmeOrderDto): Promise<EmeStateResponse> {
@@ -216,6 +283,7 @@ export class EmeService {
       await connection.query(`DELETE FROM saas_eme_order_items WHERE order_id = ?`, [id]);
       await this.insertLines(connection, id, dto.lines);
       await connection.query(`UPDATE saas_eme_orders SET total = ?, cost = ? WHERE id = ?`, [total, cost, id]);
+      await this.syncOrderStock(connection, ws, id);
       await this.bump(ws, connection);
     });
     return this.fresh(ws);
@@ -274,6 +342,7 @@ export class EmeService {
         ]
       );
       await this.insertLines(connection, id, dto.lines);
+      await this.syncOrderStock(connection, ws, id);
       await this.bump(ws, connection);
       return number;
     });
@@ -315,6 +384,10 @@ export class EmeService {
       if (!exists[0]) throw new NotFoundException("Pedido no encontrado.");
       // El pedido ya cambio de estado en otro dispositivo: no se pisa, se devuelve lo actual.
       return this.fresh(ws);
+    }
+    // Anular o rechazar devuelve las bebidas al stock.
+    if (dto.action === "reject" || dto.action === "cancel") {
+      await this.databaseService.withTransaction(async (connection) => this.syncOrderStock(connection, ws, id));
     }
     await this.bump(ws);
     return this.fresh(ws);

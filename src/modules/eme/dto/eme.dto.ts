@@ -181,6 +181,14 @@ export class EmePaymentDto {
   amount!: number;
 }
 
+// Stock de bebidas (01/12/2026): el numero que cuenta la clienta.
+export class EmeStockDto {
+  @IsInt()
+  @Min(0)
+  @Max(99_999)
+  qty!: number;
+}
+
 export class AddEmeCategoryDto {
   @IsString()
   @MinLength(1)

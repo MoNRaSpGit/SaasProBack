@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Headers, Param, ParseIntPipe, Patch, Pos
 import type { Request } from "express";
 import { bearerToken, EmeAuthGuard, EmeAuthService, EmePublic, type EmeUser } from "./eme-auth.service";
 import { APP_WIDE_USER, NoticesService } from "../notices/notices.service";
-import { AddEmeCategoryDto, CreateEmeClientDto, CreateEmeOrderDto, EditEmeOrderDto, EmeLoginDto, EmeExpenseDto, EmeOpeningDto, EmePaymentDto, PatchEmeOrderDto, SaveEmeProductDto } from "./dto/eme.dto";
+import { AddEmeCategoryDto, CreateEmeClientDto, CreateEmeOrderDto, EditEmeOrderDto, EmeLoginDto, EmeExpenseDto, EmeOpeningDto, EmePaymentDto, EmeStockDto, PatchEmeOrderDto, SaveEmeProductDto } from "./dto/eme.dto";
 import { TrackEmeActivityDto } from "./dto/track-eme-activity.dto";
 import { EmeService } from "./eme.service";
 
@@ -127,6 +127,12 @@ export class EmeController {
   @Post("register/close")
   closeRegister(@Req() request: WsRequest) {
     return this.emeService.closeRegister(request.emeUser!.id);
+  }
+
+  // Stock de bebidas (01/12/2026): fijar cuantas quedan.
+  @Put("stock/:productId")
+  setStock(@Req() request: WsRequest, @Param("productId") productId: string, @Body() dto: EmeStockDto) {
+    return this.emeService.setStock(request.emeUser!.id, productId, dto.qty);
   }
 
   // Editar los productos de un pedido (20/11/2026).
