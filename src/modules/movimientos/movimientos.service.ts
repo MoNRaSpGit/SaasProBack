@@ -37,6 +37,18 @@ function isRealGymWorkspace(workspaceKey: string) {
 // del usuario del gym (o la clave del workspace).
 const GYM_CLIENT_LABELS: Record<string, string> = { alegym: "Ale Gym", pablom: "Pablo M" };
 
+// Reservas (01/12/2026, pedido explicito: "como en Gym, por cliente"): cada
+// local es un cliente. Un local nuevo aparece solo, con su nombre; los de
+// demo/pruebas (por su slug) van juntos en "Otros".
+const RESERVAS_TEST_SLUGS = [
+  "demo",
+  "9zxttne2he", // Lo de Ana
+  "sgnk6enw2w" // Peluqueria de Juan (turnos de ejemplo)
+];
+const RESERVAS_CLIENT_LABELS: Record<string, string> = { olympia: "Olympia" };
+// Lista fija de arriba (nunca del pedido), para el "ultimo movimiento".
+const RESERVAS_REAL_SALONS_SQL = `SELECT id FROM saas_peluqueria_salons WHERE slug NOT IN (${RESERVAS_TEST_SLUGS.map((slug) => `'${slug}'`).join(", ")})`;
+
 // Cuentas de Agro (usuario del login propio -> nombre en Movimientos).
 const AGRO_CLIENT_LABELS: Record<string, string> = { rosendo: "Rosendo", administrador: "Contador" };
 
@@ -329,7 +341,7 @@ export class MovimientosService {
       { key: "juez", label: "Juez" },
       { key: "camiones", label: "Camiones" },
       { key: "oriol", label: "Oriol · cuenta corriente" },
-      { key: "reservas", label: "Reservas (peluquería)" }
+      { key: "reservas", label: "Reservas" }
     ];
     return Promise.all(apps.map((app) => this.summarizeApp(app.key, app.label, dayLabel)));
   }
@@ -339,7 +351,7 @@ export class MovimientosService {
       const [items, lastAt, clients, extra] = await Promise.all([
         this.getDetail(key, dayLabel),
         this.lastActivity(key).catch(() => null),
-        key === "gym" ? this.countGymByClient(dayLabel) : key === "agro" ? this.countAgroByClient(dayLabel) : undefined,
+        this.countByClient(key, dayLabel),
         this.summaryExtras(key, dayLabel)
       ]);
       return { key, label, count: items.length, breakdown: this.groupItems(items), lastAt, ...(clients ? { clients } : {}), ...extra };
@@ -347,6 +359,14 @@ export class MovimientosService {
       this.logger.error(`Resumen de ${key}: ${error instanceof Error ? error.message : String(error)}`);
       return { key, label, count: 0, unavailable: true };
     }
+  }
+
+  // Proyectos que se muestran separados por cliente.
+  private async countByClient(key: string, dayLabel?: string) {
+    if (key === "gym") return this.countGymByClient(dayLabel);
+    if (key === "agro") return this.countAgroByClient(dayLabel);
+    if (key === "reservas") return this.countReservasByClient(dayLabel);
+    return undefined;
   }
 
   // Tiendas: visitas del dia (y en QQ lo que llega desde Logic Lab).
@@ -413,9 +433,9 @@ export class MovimientosService {
         ["saas_oriol_ventas", "fecha", "metodo_pago = 'credito'"]
       ],
       reservas: [
-        ["saas_peluqueria_reservations", "created_at", "client_phone NOT LIKE '0990000%'"],
-        ["saas_peluqueria_clients", "created_at", "phone_norm NOT LIKE '0990000%'"],
-        ["saas_peluqueria_sessions", "created_at"]
+        ["saas_peluqueria_reservations", "created_at", `client_phone NOT LIKE '0990000%' AND salon_id IN (${RESERVAS_REAL_SALONS_SQL})`],
+        ["saas_peluqueria_clients", "created_at", `phone_norm NOT LIKE '0990000%' AND salon_id IN (${RESERVAS_REAL_SALONS_SQL})`],
+        ["saas_peluqueria_sessions", "created_at", `user_id IN (SELECT id FROM saas_peluqueria_users WHERE salon_id IN (${RESERVAS_REAL_SALONS_SQL}))`]
       ]
     };
     const audit = SQL_AUDIT_TABLES[key as keyof typeof SQL_AUDIT_TABLES];
@@ -645,7 +665,7 @@ export class MovimientosService {
       case "logiclab":
         return this.detailLogiclab(dayLabel);
       case "reservas":
-        return this.detailReservas(dayLabel);
+        return this.detailReservas(dayLabel, client);
       case "eme":
         return this.detailEme(dayLabel);
       case "piloto":
@@ -701,24 +721,55 @@ export class MovimientosService {
   // posterior ya no aparece. Las VISITAS a la pagina de reservar (sin
   // reservar) todavia no se registran. ----
 
-  private async detailReservas(dayLabel?: string): Promise<MovimientosDetailItem[]> {
+  // client = slug del local, "otros" = demo/pruebas, sin client = todos.
+  private async detailReservas(dayLabel?: string, client?: string): Promise<MovimientosDetailItem[]> {
+    const events = await this.reservasEvents(dayLabel);
+    return events
+      .filter((event) => !client || (client === GYM_OTHERS_KEY ? RESERVAS_TEST_SLUGS.includes(event.slug) : event.slug === client))
+      .sort((a, b) => b.t.localeCompare(a.t))
+      .map((event) => ({
+        time: formatMontevideoTime(event.t),
+        label: event.label,
+        // Con un solo local elegido no hace falta repetir de cual es.
+        detail: client && client !== GYM_OTHERS_KEY ? event.detail : `${event.detail} · ${event.salon}`
+      }));
+  }
+
+  private async countReservasByClient(dayLabel?: string): Promise<MovimientosClientSummary[]> {
+    const [salons, events] = await Promise.all([
+      this.databaseService.query<(RowDataPacket & { slug: string; name: string })[]>(`SELECT slug, name FROM saas_peluqueria_salons`),
+      this.reservasEvents(dayLabel)
+    ]);
+    const clients = salons
+      .filter((salon) => !RESERVAS_TEST_SLUGS.includes(salon.slug))
+      .map((salon) => ({
+        key: salon.slug,
+        label: RESERVAS_CLIENT_LABELS[salon.slug] ?? salon.name,
+        count: events.filter((event) => event.slug === salon.slug).length
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label, "es"));
+    const others = events.filter((event) => RESERVAS_TEST_SLUGS.includes(event.slug)).length;
+    return [...clients, { key: GYM_OTHERS_KEY, label: "Otros (demos y pruebas)", count: others }];
+  }
+
+  private async reservasEvents(dayLabel?: string) {
     const { start, end } = dayRangeUtc(dayLabel);
     const [reservations, clients, logins] = await Promise.all([
-      this.databaseService.query<(RowDataPacket & { t: string; salon: string; peluquero: string; client_name: string; turno: string; hora: string })[]>(
-        `SELECT DATE_FORMAT(r.created_at, '%Y-%m-%dT%H:%i:%s') AS t, s.name AS salon, r.peluquero, r.client_name,
+      this.databaseService.query<(RowDataPacket & { t: string; slug: string; salon: string; peluquero: string; client_name: string; turno: string; hora: string })[]>(
+        `SELECT DATE_FORMAT(r.created_at, '%Y-%m-%dT%H:%i:%s') AS t, s.slug, s.name AS salon, r.peluquero, r.client_name,
                 DATE_FORMAT(r.reservation_date, '%d/%m') AS turno, r.reservation_time AS hora
          FROM saas_peluqueria_reservations r JOIN saas_peluqueria_salons s ON s.id = r.salon_id
          WHERE r.created_at >= ? AND r.created_at < ? AND r.client_phone NOT LIKE '0990000%'`,
         [start, end]
       ),
-      this.databaseService.query<(RowDataPacket & { t: string; salon: string; name: string })[]>(
-        `SELECT DATE_FORMAT(c.created_at, '%Y-%m-%dT%H:%i:%s') AS t, s.name AS salon, c.name
+      this.databaseService.query<(RowDataPacket & { t: string; slug: string; salon: string; name: string })[]>(
+        `SELECT DATE_FORMAT(c.created_at, '%Y-%m-%dT%H:%i:%s') AS t, s.slug, s.name AS salon, c.name
          FROM saas_peluqueria_clients c JOIN saas_peluqueria_salons s ON s.id = c.salon_id
          WHERE c.created_at >= ? AND c.created_at < ? AND c.phone_norm NOT LIKE '0990000%'`,
         [start, end]
       ),
-      this.databaseService.query<(RowDataPacket & { t: string; salon: string; username: string })[]>(
-        `SELECT DATE_FORMAT(se.created_at, '%Y-%m-%dT%H:%i:%s') AS t, s.name AS salon, u.username
+      this.databaseService.query<(RowDataPacket & { t: string; slug: string; salon: string; username: string })[]>(
+        `SELECT DATE_FORMAT(se.created_at, '%Y-%m-%dT%H:%i:%s') AS t, s.slug, s.name AS salon, u.username
          FROM saas_peluqueria_sessions se
          JOIN saas_peluqueria_users u ON u.id = se.user_id
          JOIN saas_peluqueria_salons s ON s.id = u.salon_id
@@ -726,17 +777,17 @@ export class MovimientosService {
         [start, end]
       )
     ]);
-    const items: Array<MovimientosDetailItem & { t: string }> = [
+    return [
       ...reservations.map((row) => ({
-        time: formatMontevideoTime(row.t),
+        t: row.t,
+        slug: row.slug,
+        salon: row.salon,
         label: "Reserva nueva",
-        detail: `${row.client_name} · ${row.peluquero} · turno ${row.turno} ${row.hora} · ${row.salon}`,
-        t: row.t
+        detail: `${row.client_name} · ${row.peluquero} · turno ${row.turno} ${row.hora}`
       })),
-      ...clients.map((row) => ({ time: formatMontevideoTime(row.t), label: "Cliente nuevo", detail: `${row.name} · ${row.salon}`, t: row.t })),
-      ...logins.map((row) => ({ time: formatMontevideoTime(row.t), label: "Ingreso del dueño", detail: `${row.username} · ${row.salon}`, t: row.t }))
+      ...clients.map((row) => ({ t: row.t, slug: row.slug, salon: row.salon, label: "Cliente nuevo", detail: row.name })),
+      ...logins.map((row) => ({ t: row.t, slug: row.slug, salon: row.salon, label: "Ingreso del dueño", detail: row.username }))
     ];
-    return items.sort((a, b) => b.t.localeCompare(a.t)).map(({ t: _t, ...item }) => item);
   }
 
   private async detailOriol(dayLabel?: string): Promise<MovimientosDetailItem[]> {
