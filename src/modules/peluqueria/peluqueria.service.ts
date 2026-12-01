@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { ResultSetHeader, RowDataPacket } from "mysql2";
 import { DatabaseService } from "../../shared/database/database.service";
+import { CreatePeluqueriaOwnerReservationDto } from "./dto/create-owner-reservation.dto";
 import { CreatePeluqueriaReservationDto } from "./dto/create-peluqueria-reservation.dto";
 import { SavePeluqueriaScheduleDto } from "./dto/save-peluqueria-schedule.dto";
 import { addDays, DAYS_AHEAD, isValidSlot, montevideoNow, normalizePhone, parseSchedule, validateScheduleInput } from "./peluqueria-schedule";
@@ -195,7 +196,26 @@ export class PeluqueriaService {
   }
 
   async createReservation(slug: string, dto: CreatePeluqueriaReservationDto): Promise<{ id: number; peluquero: string; date: string; time: string }> {
-    const salon = await this.getSalonRow(slug);
+    return this.reserve(await this.getSalonRow(slug), dto, false);
+  }
+
+  // Turno cargado por el dueño en SU local (salonId sale de su sesion).
+  async createOwnerReservation(salonId: number, dto: CreatePeluqueriaOwnerReservationDto) {
+    const rows = await this.databaseService.query<SalonRow[]>(
+      `SELECT id, slug, name, logo_url, schedule_json FROM saas_peluqueria_salons WHERE id = ? LIMIT 1`,
+      [salonId]
+    );
+    if (!rows[0]) throw new NotFoundException("Peluquería no encontrada");
+    return this.reserve(rows[0], dto, true);
+  }
+
+  // byOwner: el celular es opcional y puede anotar un horario de hoy que ya
+  // empezo (alguien que cayo sin reservar). El resto de las reglas es igual.
+  private async reserve(
+    salon: SalonRow,
+    dto: CreatePeluqueriaOwnerReservationDto,
+    byOwner: boolean
+  ): Promise<{ id: number; peluquero: string; date: string; time: string }> {
     const barbers = await this.databaseService.query<BarberRow[]>(
       `SELECT id, name FROM saas_peluqueria_barbers WHERE id = ? AND salon_id = ? AND active = 1 LIMIT 1`,
       [dto.barberId, salon.id]
@@ -212,22 +232,25 @@ export class PeluqueriaService {
     if (!isValidSlot(schedule, dto.date, dto.time)) {
       throw new BadRequestException("Ese horario no existe en esta peluquería.");
     }
-    if (dto.date === now.date && dto.time <= now.time) {
+    if (!byOwner && dto.date === now.date && dto.time <= now.time) {
       throw new BadRequestException("Ese horario ya pasó.");
     }
 
-    const phoneNorm = normalizePhone(dto.clientPhone);
-    if (phoneNorm.length < 7 || phoneNorm.length > 15) {
+    const clientPhone = dto.clientPhone?.trim() ?? "";
+    const phoneNorm = normalizePhone(clientPhone);
+    const phoneOk = phoneNorm.length >= 7 && phoneNorm.length <= 15;
+    if (!phoneOk && (!byOwner || clientPhone !== "")) {
       throw new BadRequestException("Revisá el número de celular.");
     }
     const clientName = dto.clientName.trim();
+    if (clientName.length < 2) throw new BadRequestException("Poné el nombre.");
 
     let reservationId: number;
     try {
       const result = await this.databaseService.execute<ResultSetHeader>(
         `INSERT INTO saas_peluqueria_reservations (salon_id, barber_id, peluquero, reservation_date, reservation_time, client_name, client_phone)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [salon.id, barber.id, barber.name, dto.date, dto.time, clientName, dto.clientPhone.trim()]
+        [salon.id, barber.id, barber.name, dto.date, dto.time, clientName, clientPhone]
       );
       reservationId = result.insertId;
     } catch (error) {
@@ -238,7 +261,8 @@ export class PeluqueriaService {
     }
 
     // Ficha del cliente de este local (por celular). Si falla, la reserva ya
-    // esta hecha: no se la rompe por esto.
+    // esta hecha: no se la rompe por esto. Sin celular no hay ficha.
+    if (!phoneOk) return { id: reservationId, peluquero: barber.name, date: dto.date, time: dto.time };
     try {
       await this.databaseService.execute(
         `INSERT INTO saas_peluqueria_clients (salon_id, phone_norm, name, visits, last_visit_at)
