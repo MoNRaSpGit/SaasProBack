@@ -298,10 +298,16 @@ export class PeluqueriaService {
     // Servicio OPCIONAL (03/12/2026, pedido: "que la reserva siga siendo por
     // hora y lo demas medio opcional"). Si viene, tiene que ser de la lista del
     // local. Se guarda el texto, por si despues cambia la lista.
+    // Pueden ser varios (ej. manos y pies): se guarda "Manos: X + Pies: Y · $total".
     const services = parseServices(salon.services_json);
-    const service = dto.serviceId ? services.find((item) => item.id === dto.serviceId) : undefined;
-    if (dto.serviceId && !service) throw new BadRequestException("Ese servicio no existe en este local.");
-    const serviceName = service ? serviceLabel(service) : null;
+    const wantedIds = [...new Set([...(dto.serviceIds ?? []), ...(dto.serviceId ? [dto.serviceId] : [])])];
+    const chosen = wantedIds.map((id) => services.find((item) => item.id === id));
+    if (chosen.some((item) => !item)) throw new BadRequestException("Ese servicio no existe en este local.");
+    const picked = chosen as NonNullable<(typeof chosen)[number]>[];
+    const total = picked.reduce((sum, item) => sum + (item.price ?? 0), 0);
+    const serviceName = picked.length
+      ? `${picked.map(serviceLabel).join(" + ")}${total > 0 ? ` · $${total}` : ""}`.slice(0, 120)
+      : null;
 
     let reservationId: number;
     try {
