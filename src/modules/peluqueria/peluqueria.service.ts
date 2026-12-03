@@ -118,6 +118,21 @@ export class PeluqueriaService {
     return rows.map(mapRow);
   }
 
+  // Demo (03/12/2026, pedido del usuario): agendar a mano y "Resetear reservas"
+  // SIN login, igual que "Ver reservas". Atado al local "demo": ningun otro local
+  // se puede tocar por aca.
+  async createDemoReservation(dto: CreatePeluqueriaOwnerReservationDto) {
+    return this.reserve(await this.getSalonRow("demo"), dto, true);
+  }
+
+  async resetDemoReservations(): Promise<{ ok: true; deleted: number }> {
+    const salon = await this.getSalonRow("demo");
+    if (salon.slug !== "demo") throw new NotFoundException("Peluquería no encontrada");
+    const result = await this.databaseService.execute<ResultSetHeader>(`DELETE FROM saas_peluqueria_reservations WHERE salon_id = ?`, [salon.id]);
+    await this.databaseService.execute(`DELETE FROM saas_peluqueria_clients WHERE salon_id = ?`, [salon.id]);
+    return { ok: true, deleted: result.affectedRows };
+  }
+
   // Configuracion del dueño: sus peluqueros (tambien los desactivados) y el
   // horario. Siempre filtrado por el local del dueño que inicio sesion.
   async getAdminSettings(salonId: number): Promise<PeluqueriaAdminSettings> {

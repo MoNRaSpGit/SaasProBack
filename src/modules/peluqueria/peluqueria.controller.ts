@@ -98,6 +98,17 @@ export class PeluqueriaController {
     return this.peluqueriaService.listDemoReservations();
   }
 
+  // Demo (03/12/2026): agendar a mano y resetear, sin login y solo para "demo".
+  @Post("demo/reservations")
+  createDemoReservation(@Body() dto: CreatePeluqueriaOwnerReservationDto) {
+    return this.peluqueriaService.createDemoReservation(dto);
+  }
+
+  @Delete("demo/reservations")
+  resetDemoReservations() {
+    return this.peluqueriaService.resetDemoReservations();
+  }
+
   @HttpCode(HttpStatus.OK)
   @Post("auth/login")
   async login(@Req() req: Request, @Body() dto: LoginPeluqueriaOwnerDto) {
