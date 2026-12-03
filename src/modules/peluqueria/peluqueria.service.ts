@@ -125,6 +125,10 @@ export class PeluqueriaService {
     return this.reserve(await this.getSalonRow("demo"), dto, true);
   }
 
+  async cancelDemoReservation(reservationId: number): Promise<{ ok: true }> {
+    return this.cancelOwnerReservation((await this.getSalonRow("demo")).id, reservationId);
+  }
+
   async resetDemoReservations(): Promise<{ ok: true; deleted: number }> {
     const salon = await this.getSalonRow("demo");
     if (salon.slug !== "demo") throw new NotFoundException("Peluquería no encontrada");

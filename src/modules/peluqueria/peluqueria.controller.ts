@@ -104,6 +104,11 @@ export class PeluqueriaController {
     return this.peluqueriaService.createDemoReservation(dto);
   }
 
+  @Delete("demo/reservations/:id")
+  cancelDemoReservation(@Param("id", ParseIntPipe) id: number) {
+    return this.peluqueriaService.cancelDemoReservation(id);
+  }
+
   @Delete("demo/reservations")
   resetDemoReservations() {
     return this.peluqueriaService.resetDemoReservations();
