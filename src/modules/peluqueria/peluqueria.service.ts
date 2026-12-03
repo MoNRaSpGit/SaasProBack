@@ -305,8 +305,13 @@ export class PeluqueriaService {
     if (chosen.some((item) => !item)) throw new BadRequestException("Ese servicio no existe en este local.");
     const picked = chosen as NonNullable<(typeof chosen)[number]>[];
     const total = picked.reduce((sum, item) => sum + (item.price ?? 0), 0);
-    const serviceName = picked.length
-      ? `${picked.map(serviceLabel).join(" + ")}${total > 0 ? ` · $${total}` : ""}`.slice(0, 120)
+    // Version simple: solo el grupo ("Manos + Pies"), validado contra la lista.
+    const knownGroups = new Set(services.map((item) => item.group));
+    const wantedGroups = [...new Set(dto.serviceGroups ?? [])].filter((group) => !picked.some((item) => item.group === group));
+    if (wantedGroups.some((group) => !knownGroups.has(group))) throw new BadRequestException("Ese servicio no existe en este local.");
+    const labels = [...picked.map(serviceLabel), ...wantedGroups];
+    const serviceName = labels.length
+      ? `${labels.join(" + ")}${total > 0 ? ` · ${total}` : ""}`.slice(0, 120)
       : null;
 
     let reservationId: number;

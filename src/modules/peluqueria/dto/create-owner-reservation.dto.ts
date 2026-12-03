@@ -40,4 +40,12 @@ export class CreatePeluqueriaOwnerReservationDto {
   @IsString({ each: true })
   @MaxLength(40, { each: true })
   serviceIds?: string[];
+
+  // Version simple (03/12/2026): solo el grupo, ej. ["Manos","Pies"].
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(6)
+  @IsString({ each: true })
+  @MaxLength(40, { each: true })
+  serviceGroups?: string[];
 }
