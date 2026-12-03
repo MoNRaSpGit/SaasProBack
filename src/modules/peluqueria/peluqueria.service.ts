@@ -4,7 +4,7 @@ import { DatabaseService } from "../../shared/database/database.service";
 import { CreatePeluqueriaOwnerReservationDto } from "./dto/create-owner-reservation.dto";
 import { CreatePeluqueriaReservationDto } from "./dto/create-peluqueria-reservation.dto";
 import { SavePeluqueriaScheduleDto } from "./dto/save-peluqueria-schedule.dto";
-import { addDays, DAYS_AHEAD, isValidSlot, montevideoNow, normalizePhone, parseSchedule, parseServices, serviceLabel, validateScheduleInput } from "./peluqueria-schedule";
+import { addDays, DAYS_AHEAD, isValidSlot, montevideoNow, overlappingSlots, normalizePhone, parseSchedule, parseServices, serviceLabel, validateScheduleInput } from "./peluqueria-schedule";
 import { PeluqueriaAdminSettings, PeluqueriaBusySlot, PeluqueriaReservation, PeluqueriaSalonPublic } from "./peluqueria.types";
 
 type SalonRow = RowDataPacket & { id: number; slug: string; name: string; logo_url: string | null; schedule_json: string; services_json: string | null; theme: string | null };
@@ -89,7 +89,44 @@ export class PeluqueriaService {
        ORDER BY reservation_date ASC, reservation_time ASC`,
       [salon.id, barberId, from, to]
     );
-    return rows.map((row) => ({ date: toMysqlDate(row.reservation_date), time: row.reservation_time }));
+    // Turnos que la dueña cerro ese dia: para la clienta, ocupados.
+    const closed = await this.listClosedSlots(salon.id, from, to);
+    const schedule = parseSchedule(salon.schedule_json);
+    const taken = rows.flatMap((row) => {
+      const date = toMysqlDate(row.reservation_date);
+      return [row.reservation_time, ...overlappingSlots(schedule, date, row.reservation_time)].map((time) => ({ date, time }));
+    });
+    return [...taken, ...closed];
+  }
+
+  // Turnos cerrados por la dueña entre dos fechas (03/12/2026).
+  async listClosedSlots(salonId: number, from: string, to: string): Promise<PeluqueriaBusySlot[]> {
+    const rows = await this.databaseService.query<(RowDataPacket & { slot_date: string | Date; slot_time: string })[]>(
+      `SELECT slot_date, slot_time FROM saas_peluqueria_closed_slots WHERE salon_id = ? AND slot_date BETWEEN ? AND ? ORDER BY slot_date, slot_time`,
+      [salonId, from, to]
+    );
+    return rows.map((row) => ({ date: toMysqlDate(row.slot_date), time: row.slot_time }));
+  }
+
+  // Abrir o cerrar un turno de un dia. Solo los horarios activables del local.
+  async setClosedSlot(salonId: number, userId: number | null, date: string, time: string, closed: boolean): Promise<{ ok: true }> {
+    const rows = await this.databaseService.query<SalonRow[]>(`SELECT schedule_json FROM saas_peluqueria_salons WHERE id = ? LIMIT 1`, [salonId]);
+    if (!rows[0]) throw new NotFoundException("Peluquería no encontrada");
+    const schedule = parseSchedule(rows[0].schedule_json);
+    if (!(schedule.optionalTimes ?? []).includes(time) || !isValidSlot(schedule, date, time)) {
+      throw new BadRequestException("Ese turno no se puede cerrar.");
+    }
+    if (closed) {
+      await this.databaseService.execute(
+        `INSERT IGNORE INTO saas_peluqueria_closed_slots (salon_id, slot_date, slot_time) VALUES (?, ?, ?)`,
+        [salonId, date, time]
+      );
+    } else {
+      await this.databaseService.execute(`DELETE FROM saas_peluqueria_closed_slots WHERE salon_id = ? AND slot_date = ? AND slot_time = ?`, [salonId, date, time]);
+    }
+    const [, month, day] = date.split("-");
+    await this.logEvent(salonId, userId, closed ? "slot_closed" : "slot_opened", `${day}/${month} ${time}`);
+    return { ok: true };
   }
 
   // Para el panel del dueño: SOLO las reservas de su peluqueria.
@@ -197,7 +234,11 @@ export class PeluqueriaService {
   async saveSchedule(salonId: number, dto: SavePeluqueriaScheduleDto, userId: number | null = null): Promise<PeluqueriaAdminSettings> {
     const result = validateScheduleInput({ slotMinutes: dto.slotMinutes, days: dto.days });
     if ("error" in result) throw new BadRequestException(result.error);
-    await this.databaseService.execute(`UPDATE saas_peluqueria_salons SET schedule_json = ? WHERE id = ?`, [JSON.stringify(result.schedule), salonId]);
+    // Los turnos activables no se editan desde Configuracion: se conservan.
+    const current = await this.databaseService.query<(RowDataPacket & { schedule_json: string })[]>(`SELECT schedule_json FROM saas_peluqueria_salons WHERE id = ? LIMIT 1`, [salonId]);
+    const optionalTimes = current[0] ? parseSchedule(current[0].schedule_json).optionalTimes : undefined;
+    const toSave = optionalTimes?.length ? { ...result.schedule, optionalTimes } : result.schedule;
+    await this.databaseService.execute(`UPDATE saas_peluqueria_salons SET schedule_json = ? WHERE id = ?`, [JSON.stringify(toSave), salonId]);
     await this.logEvent(salonId, userId, "schedule_saved", `turnos de ${dto.slotMinutes} min`);
     return this.getAdminSettings(salonId);
   }
@@ -340,6 +381,21 @@ export class PeluqueriaService {
     }
     if (!byOwner && dto.date === now.date && dto.time <= now.time) {
       throw new BadRequestException("Ese horario ya pasó.");
+    }
+    if (!byOwner) {
+      const closed = await this.databaseService.query<RowDataPacket[]>(
+        `SELECT 1 FROM saas_peluqueria_closed_slots WHERE salon_id = ? AND slot_date = ? AND slot_time = ? LIMIT 1`,
+        [salon.id, dto.date, dto.time]
+      );
+      if (closed.length > 0) throw new ConflictException("Ese horario ya fue reservado. Elegí otro.");
+      // Que no se pise con una reserva hecha a otra hora (horario viejo).
+      const sameDay = await this.databaseService.query<(RowDataPacket & { reservation_time: string })[]>(
+        `SELECT reservation_time FROM saas_peluqueria_reservations WHERE salon_id = ? AND barber_id = ? AND reservation_date = ?`,
+        [salon.id, barber.id, dto.date]
+      );
+      if (sameDay.some((row) => overlappingSlots(schedule, dto.date, row.reservation_time).includes(dto.time))) {
+        throw new ConflictException("Ese horario ya fue reservado. Elegí otro.");
+      }
     }
 
     const clientPhone = dto.clientPhone?.trim() ?? "";

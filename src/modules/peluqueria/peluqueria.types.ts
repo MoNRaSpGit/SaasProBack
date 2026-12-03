@@ -4,6 +4,9 @@
 export type PeluqueriaSchedule = {
   slotMinutes: number;
   days: Record<string, Array<[string, string]>>;
+  // Turnos "activables" (03/12/2026, Lalita): la dueña los puede cerrar un dia
+  // puntual. Los cargamos nosotros; la pantalla de Configuracion no los toca.
+  optionalTimes?: string[];
 };
 
 export type PeluqueriaBarber = { id: number; name: string };

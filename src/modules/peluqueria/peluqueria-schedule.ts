@@ -56,7 +56,8 @@ export function parseSchedule(raw: string): PeluqueriaSchedule {
       ) as Array<[string, string]>;
       if (clean.length > 0) days[day] = clean;
     }
-    return { slotMinutes, days };
+    const optionalTimes = Array.isArray(parsed.optionalTimes) ? parsed.optionalTimes.filter((time) => typeof time === "string" && TIME_PATTERN.test(time)) : [];
+    return optionalTimes.length > 0 ? { slotMinutes, days, optionalTimes } : { slotMinutes, days };
   } catch {
     return { slotMinutes: 60, days: { 1: [["09:00", "19:00"]], 2: [["09:00", "19:00"]], 3: [["09:00", "19:00"]], 4: [["09:00", "19:00"]], 5: [["09:00", "19:00"]], 6: [["09:00", "19:00"]] } };
   }
@@ -76,6 +77,18 @@ export function buildSlotsForWeekday(schedule: PeluqueriaSchedule, weekday: numb
 export function weekdayOf(dateKey: string): number {
   const [year, month, day] = dateKey.split("-").map(Number);
   return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+}
+
+// Turnos del dia que se pisan con una reserva hecha a otra hora (ej. una
+// reserva de 17:00 que quedo de un horario viejo, con turnos nuevos de 16 y 18).
+export function overlappingSlots(schedule: PeluqueriaSchedule, dateKey: string, time: string): string[] {
+  if (!TIME_PATTERN.test(time)) return [];
+  const start = toMinutes(time);
+  const end = start + schedule.slotMinutes;
+  return buildSlotsForWeekday(schedule, weekdayOf(dateKey)).filter((slot) => {
+    const slotStart = toMinutes(slot);
+    return slot !== time && slotStart < end && start < slotStart + schedule.slotMinutes;
+  });
 }
 
 export function isValidSlot(schedule: PeluqueriaSchedule, dateKey: string, time: string): boolean {

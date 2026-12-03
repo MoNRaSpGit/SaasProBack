@@ -803,6 +803,8 @@ export class MovimientosService {
       barber_added: "Agregó un trabajador",
       barber_updated: "Editó un trabajador",
       theme_changed: "Cambió los colores",
+      slot_closed: "Cerró un turno",
+      slot_opened: "Abrió un turno",
       login: "Ingreso del dueño",
       logout: "Cerró sesión",
       reset_demo: "Reseteó la demo"

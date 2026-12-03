@@ -24,6 +24,7 @@ import { CreatePeluqueriaReservationDto } from "./dto/create-peluqueria-reservat
 import { CreatePeluqueriaBarberDto, UpdatePeluqueriaBarberDto } from "./dto/peluqueria-barber.dto";
 import { SavePeluqueriaScheduleDto } from "./dto/save-peluqueria-schedule.dto";
 import { SavePeluqueriaThemeDto } from "./dto/save-peluqueria-theme.dto";
+import { SetPeluqueriaClosedSlotDto } from "./dto/set-closed-slot.dto";
 import { LoginPeluqueriaOwnerDto } from "./dto/login-peluqueria-owner.dto";
 import { PeluqueriaAuthService } from "./peluqueria-auth.service";
 import { PeluqueriaService } from "./peluqueria.service";
@@ -209,6 +210,22 @@ export class PeluqueriaController {
   async saveSchedule(@Headers("authorization") authorization: string | undefined, @Body() dto: SavePeluqueriaScheduleDto) {
     const owner = await this.requireOwner(authorization);
     return this.peluqueriaService.saveSchedule(owner.salonId, dto, owner.id);
+  }
+
+  // Turnos activables (03/12/2026): ver y abrir/cerrar los de su local.
+  @Get("admin/closed-slots")
+  async listClosedSlots(@Headers("authorization") authorization: string | undefined, @Query("from") from?: string, @Query("to") to?: string) {
+    const owner = await this.requireOwner(authorization);
+    if (!from || !to || !DATE_PATTERN.test(from) || !DATE_PATTERN.test(to)) {
+      throw new BadRequestException("from/to son obligatorios, formato YYYY-MM-DD");
+    }
+    return this.peluqueriaService.listClosedSlots(owner.salonId, from, to);
+  }
+
+  @Put("admin/closed-slots")
+  async setClosedSlot(@Headers("authorization") authorization: string | undefined, @Body() dto: SetPeluqueriaClosedSlotDto) {
+    const owner = await this.requireOwner(authorization);
+    return this.peluqueriaService.setClosedSlot(owner.salonId, owner.id, dto.date, dto.time, dto.closed);
   }
 
   @Put("admin/theme")
