@@ -7,7 +7,7 @@ import { SavePeluqueriaScheduleDto } from "./dto/save-peluqueria-schedule.dto";
 import { addDays, DAYS_AHEAD, isValidSlot, montevideoNow, normalizePhone, parseSchedule, parseServices, serviceLabel, validateScheduleInput } from "./peluqueria-schedule";
 import { PeluqueriaAdminSettings, PeluqueriaBusySlot, PeluqueriaReservation, PeluqueriaSalonPublic } from "./peluqueria.types";
 
-type SalonRow = RowDataPacket & { id: number; slug: string; name: string; logo_url: string | null; schedule_json: string; services_json: string | null };
+type SalonRow = RowDataPacket & { id: number; slug: string; name: string; logo_url: string | null; schedule_json: string; services_json: string | null; theme: string | null };
 type BarberRow = RowDataPacket & { id: number; name: string };
 type ReservationRow = RowDataPacket & {
   id: number;
@@ -52,7 +52,7 @@ export class PeluqueriaService {
 
   private async getSalonRow(slug: string): Promise<SalonRow> {
     const rows = await this.databaseService.query<SalonRow[]>(
-      `SELECT id, slug, name, logo_url, schedule_json, services_json FROM saas_peluqueria_salons WHERE slug = ? LIMIT 1`,
+      `SELECT id, slug, name, logo_url, schedule_json, services_json, theme FROM saas_peluqueria_salons WHERE slug = ? LIMIT 1`,
       [slug.trim().toLowerCase()]
     );
     if (!rows[0]) throw new NotFoundException("Peluquería no encontrada");
@@ -73,7 +73,8 @@ export class PeluqueriaService {
       logoUrl: salon.logo_url,
       barbers: barbers.map((barber) => ({ id: barber.id, name: barber.name })),
       schedule: parseSchedule(salon.schedule_json),
-      services: parseServices(salon.services_json)
+      services: parseServices(salon.services_json),
+      theme: salon.theme || "estandar"
     };
   }
 
@@ -143,7 +144,7 @@ export class PeluqueriaService {
   // Configuracion del dueño: sus peluqueros (tambien los desactivados) y el
   // horario. Siempre filtrado por el local del dueño que inicio sesion.
   async getAdminSettings(salonId: number): Promise<PeluqueriaAdminSettings> {
-    const salons = await this.databaseService.query<RowDataPacket[]>(`SELECT schedule_json FROM saas_peluqueria_salons WHERE id = ? LIMIT 1`, [salonId]);
+    const salons = await this.databaseService.query<RowDataPacket[]>(`SELECT schedule_json, theme FROM saas_peluqueria_salons WHERE id = ? LIMIT 1`, [salonId]);
     if (!salons[0]) throw new NotFoundException("Peluquería no encontrada");
     const barbers = await this.databaseService.query<(BarberRow & { active: number })[]>(
       `SELECT id, name, active FROM saas_peluqueria_barbers WHERE salon_id = ? ORDER BY active DESC, position ASC, id ASC`,
@@ -151,8 +152,15 @@ export class PeluqueriaService {
     );
     return {
       schedule: parseSchedule(String(salons[0].schedule_json)),
-      barbers: barbers.map((barber) => ({ id: barber.id, name: barber.name, active: Boolean(barber.active) }))
+      barbers: barbers.map((barber) => ({ id: barber.id, name: barber.name, active: Boolean(barber.active) })),
+      theme: salons[0].theme ? String(salons[0].theme) : "estandar"
     };
+  }
+
+  // Estilo de colores del local (03/12/2026): lo elige el dueño y lo ven sus clientes.
+  async saveTheme(salonId: number, theme: string): Promise<PeluqueriaAdminSettings> {
+    await this.databaseService.execute(`UPDATE saas_peluqueria_salons SET theme = ? WHERE id = ?`, [theme === "estandar" ? null : theme, salonId]);
+    return this.getAdminSettings(salonId);
   }
 
   // Para contar en Movimientos (salon y usuario salen de la sesion).

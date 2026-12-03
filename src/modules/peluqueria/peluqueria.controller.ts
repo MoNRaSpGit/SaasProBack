@@ -23,6 +23,7 @@ import { CreatePeluqueriaOwnerReservationDto } from "./dto/create-owner-reservat
 import { CreatePeluqueriaReservationDto } from "./dto/create-peluqueria-reservation.dto";
 import { CreatePeluqueriaBarberDto, UpdatePeluqueriaBarberDto } from "./dto/peluqueria-barber.dto";
 import { SavePeluqueriaScheduleDto } from "./dto/save-peluqueria-schedule.dto";
+import { SavePeluqueriaThemeDto } from "./dto/save-peluqueria-theme.dto";
 import { LoginPeluqueriaOwnerDto } from "./dto/login-peluqueria-owner.dto";
 import { PeluqueriaAuthService } from "./peluqueria-auth.service";
 import { PeluqueriaService } from "./peluqueria.service";
@@ -177,6 +178,12 @@ export class PeluqueriaController {
   async saveSchedule(@Headers("authorization") authorization: string | undefined, @Body() dto: SavePeluqueriaScheduleDto) {
     const owner = await this.requireOwner(authorization);
     return this.peluqueriaService.saveSchedule(owner.salonId, dto);
+  }
+
+  @Put("admin/theme")
+  async saveTheme(@Headers("authorization") authorization: string | undefined, @Body() dto: SavePeluqueriaThemeDto) {
+    const owner = await this.requireOwner(authorization);
+    return this.peluqueriaService.saveTheme(owner.salonId, dto.theme);
   }
 
   @Post("admin/barbers")

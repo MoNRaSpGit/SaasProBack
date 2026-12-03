@@ -12,6 +12,9 @@ export type PeluqueriaBarber = { id: number; name: string };
 // pantalla (ej. "Manos", "Pies"). Un local sin servicios no pide elegir.
 export type PeluqueriaServiceItem = { id: string; group: string; name: string; price: number | null };
 
+// Estilos de colores (03/12/2026). "estandar" = el oscuro de siempre.
+export const PELUQUERIA_THEMES = ["estandar", "rosa", "nude", "lavanda", "verdeagua"];
+
 export type PeluqueriaSalonPublic = {
   slug: string;
   name: string;
@@ -19,6 +22,7 @@ export type PeluqueriaSalonPublic = {
   barbers: PeluqueriaBarber[];
   schedule: PeluqueriaSchedule;
   services: PeluqueriaServiceItem[];
+  theme: string;
 };
 
 export type PeluqueriaReservation = {
@@ -37,6 +41,7 @@ export type PeluqueriaReservation = {
 export type PeluqueriaAdminSettings = {
   schedule: PeluqueriaSchedule;
   barbers: Array<{ id: number; name: string; active: boolean }>;
+  theme: string;
 };
 
 export type PeluqueriaBusySlot = {
