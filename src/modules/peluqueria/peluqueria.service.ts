@@ -126,7 +126,10 @@ export class PeluqueriaService {
   // SIN login, igual que "Ver reservas". Atado al local "demo": ningun otro local
   // se puede tocar por aca.
   async createDemoReservation(dto: CreatePeluqueriaOwnerReservationDto) {
-    return this.reserve(await this.getSalonRow("demo"), dto, true);
+    const salon = await this.getSalonRow("demo");
+    const result = await this.reserve(salon, dto, true);
+    await this.logEvent(salon.id, null, "manual_reservation", null, result.id);
+    return result;
   }
 
   async cancelDemoReservation(reservationId: number): Promise<{ ok: true }> {
@@ -138,6 +141,7 @@ export class PeluqueriaService {
     if (salon.slug !== "demo") throw new NotFoundException("Peluquería no encontrada");
     const result = await this.databaseService.execute<ResultSetHeader>(`DELETE FROM saas_peluqueria_reservations WHERE salon_id = ?`, [salon.id]);
     await this.databaseService.execute(`DELETE FROM saas_peluqueria_clients WHERE salon_id = ?`, [salon.id]);
+    await this.logEvent(salon.id, null, "reset_demo", `${result.affectedRows} reservas`);
     return { ok: true, deleted: result.affectedRows };
   }
 
@@ -158,25 +162,47 @@ export class PeluqueriaService {
   }
 
   // Estilo de colores del local (03/12/2026): lo elige el dueño y lo ven sus clientes.
-  async saveTheme(salonId: number, theme: string): Promise<PeluqueriaAdminSettings> {
+  async saveTheme(salonId: number, theme: string, userId: number | null = null): Promise<PeluqueriaAdminSettings> {
     await this.databaseService.execute(`UPDATE saas_peluqueria_salons SET theme = ? WHERE id = ?`, [theme === "estandar" ? null : theme, salonId]);
+    await this.logEvent(salonId, userId, "theme_changed", theme);
     return this.getAdminSettings(salonId);
   }
 
   // Para contar en Movimientos (salon y usuario salen de la sesion).
   async recordOwnerEvent(salonId: number, userId: number, event: string): Promise<{ ok: true }> {
-    await this.databaseService.execute(`INSERT INTO saas_peluqueria_events (salon_id, user_id, event) VALUES (?, ?, ?)`, [salonId, userId, event]);
+    await this.logEvent(salonId, userId, event);
     return { ok: true };
   }
 
-  async saveSchedule(salonId: number, dto: SavePeluqueriaScheduleDto): Promise<PeluqueriaAdminSettings> {
+  // Movimientos (03/12/2026, pedido: "todo lo que se haga en la aplicacion que
+  // nos muestre en movimientos"). Nunca rompe la accion si falla el registro.
+  async logEvent(salonId: number, userId: number | null, event: string, detail: string | null = null, refId: number | null = null): Promise<void> {
+    try {
+      await this.databaseService.execute(
+        `INSERT INTO saas_peluqueria_events (salon_id, user_id, event, detail, ref_id) VALUES (?, ?, ?, ?, ?)`,
+        [salonId, userId, event.slice(0, 40), detail ? detail.slice(0, 200) : null, refId]
+      );
+    } catch {
+      // se ignora a proposito
+    }
+  }
+
+  // Alguien abrio el link de reservar de un local (sin login).
+  async recordVisit(slug: string): Promise<{ ok: true }> {
+    const salon = await this.getSalonRow(slug);
+    await this.logEvent(salon.id, null, "client_visit");
+    return { ok: true };
+  }
+
+  async saveSchedule(salonId: number, dto: SavePeluqueriaScheduleDto, userId: number | null = null): Promise<PeluqueriaAdminSettings> {
     const result = validateScheduleInput({ slotMinutes: dto.slotMinutes, days: dto.days });
     if ("error" in result) throw new BadRequestException(result.error);
     await this.databaseService.execute(`UPDATE saas_peluqueria_salons SET schedule_json = ? WHERE id = ?`, [JSON.stringify(result.schedule), salonId]);
+    await this.logEvent(salonId, userId, "schedule_saved", `turnos de ${dto.slotMinutes} min`);
     return this.getAdminSettings(salonId);
   }
 
-  async addBarber(salonId: number, name: string): Promise<PeluqueriaAdminSettings> {
+  async addBarber(salonId: number, name: string, userId: number | null = null): Promise<PeluqueriaAdminSettings> {
     const cleanName = name.trim();
     if (cleanName.length < 2) throw new BadRequestException("Poné el nombre del peluquero.");
     try {
@@ -191,12 +217,18 @@ export class PeluqueriaService {
       }
       throw error;
     }
+    await this.logEvent(salonId, userId, "barber_added", cleanName);
     return this.getAdminSettings(salonId);
   }
 
   // Cambia nombre y/o activo. Nunca se borra: las reservas viejas conservan
   // el nombre y el historial queda intacto; "desactivar" lo saca del link.
-  async updateBarber(salonId: number, barberId: number, changes: { name?: string; active?: boolean }): Promise<PeluqueriaAdminSettings> {
+  async updateBarber(
+    salonId: number,
+    barberId: number,
+    changes: { name?: string; active?: boolean },
+    userId: number | null = null
+  ): Promise<PeluqueriaAdminSettings> {
     const found = await this.databaseService.query<BarberRow[]>(`SELECT id, name FROM saas_peluqueria_barbers WHERE id = ? AND salon_id = ? LIMIT 1`, [barberId, salonId]);
     if (!found[0]) throw new NotFoundException("Peluquero no encontrado");
 
@@ -227,6 +259,11 @@ export class PeluqueriaService {
         if ((error as { code?: string }).code === "ER_DUP_ENTRY") throw new ConflictException("Ya hay un peluquero con ese nombre.");
         throw error;
       }
+      const what = [
+        changes.name !== undefined && changes.name.trim() !== found[0].name ? `${found[0].name} → ${changes.name.trim()}` : found[0].name,
+        changes.active === false ? "desactivado" : changes.active === true ? "activado" : ""
+      ].filter(Boolean);
+      await this.logEvent(salonId, userId, "barber_updated", what.join(" · "));
     }
     return this.getAdminSettings(salonId);
   }
@@ -236,20 +273,26 @@ export class PeluqueriaService {
   }
 
   // Turno cargado por el dueño en SU local (salonId sale de su sesion).
-  async createOwnerReservation(salonId: number, dto: CreatePeluqueriaOwnerReservationDto) {
+  async createOwnerReservation(salonId: number, dto: CreatePeluqueriaOwnerReservationDto, userId: number | null = null) {
     const rows = await this.databaseService.query<SalonRow[]>(
       `SELECT id, slug, name, logo_url, schedule_json, services_json FROM saas_peluqueria_salons WHERE id = ? LIMIT 1`,
       [salonId]
     );
     if (!rows[0]) throw new NotFoundException("Peluquería no encontrada");
-    return this.reserve(rows[0], dto, true);
+    const result = await this.reserve(rows[0], dto, true);
+    // Marca la reserva como "agendada por el dueño" para Movimientos.
+    await this.logEvent(salonId, userId, "manual_reservation", null, result.id);
+    return result;
   }
 
   // Cancelar un turno: lo borra (el horario vuelve a quedar libre). Solo si es
   // del local del dueño que inicio sesion.
-  async cancelOwnerReservation(salonId: number, reservationId: number): Promise<{ ok: true }> {
-    const rows = await this.databaseService.query<(RowDataPacket & { client_id: number | null })[]>(
-      `SELECT client_id FROM saas_peluqueria_reservations WHERE id = ? AND salon_id = ? LIMIT 1`,
+  async cancelOwnerReservation(salonId: number, reservationId: number, userId: number | null = null): Promise<{ ok: true }> {
+    const rows = await this.databaseService.query<
+      (RowDataPacket & { client_id: number | null; client_name: string; peluquero: string; turno: string; hora: string; service_name: string | null })[]
+    >(
+      `SELECT client_id, client_name, peluquero, DATE_FORMAT(reservation_date, '%d/%m') AS turno, reservation_time AS hora, service_name
+       FROM saas_peluqueria_reservations WHERE id = ? AND salon_id = ? LIMIT 1`,
       [reservationId, salonId]
     );
     if (!rows[0]) throw new NotFoundException("Ese turno ya no existe.");
@@ -257,6 +300,11 @@ export class PeluqueriaService {
       `DELETE FROM saas_peluqueria_reservations WHERE id = ? AND salon_id = ?`,
       [reservationId, salonId]
     );
+    if (result.affectedRows === 1) {
+      const row = rows[0];
+      const detail = [row.client_name, row.peluquero, `turno ${row.turno} ${row.hora}`, row.service_name].filter(Boolean).join(" · ");
+      await this.logEvent(salonId, userId, "cancel_reservation", detail, reservationId);
+    }
     // La visita no cuenta en la ficha del cliente.
     if (result.affectedRows === 1 && rows[0].client_id) {
       await this.databaseService.execute(

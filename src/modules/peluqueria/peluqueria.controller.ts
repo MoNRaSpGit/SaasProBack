@@ -54,6 +54,20 @@ function recentFails(ip: string): number[] {
   return recent;
 }
 
+const VISIT_WINDOW_MS = 30 * 60 * 1000;
+const lastVisitByKey = new Map<string, number>();
+
+function shouldCountVisit(key: string): boolean {
+  const now = Date.now();
+  const last = lastVisitByKey.get(key);
+  if (last !== undefined && now - last < VISIT_WINDOW_MS) return false;
+  if (lastVisitByKey.size > 5000) {
+    for (const [item, time] of lastVisitByKey) if (now - time >= VISIT_WINDOW_MS) lastVisitByKey.delete(item);
+  }
+  lastVisitByKey.set(key, now);
+  return true;
+}
+
 function getClientIp(req: Request): string {
   const forwarded = req.headers["x-forwarded-for"];
   const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(",")[0]?.trim();
@@ -86,6 +100,16 @@ export class PeluqueriaController {
       throw new BadRequestException("from/to son obligatorios, formato YYYY-MM-DD");
     }
     return this.peluqueriaService.getBusySlots(slug, barberId, from, to);
+  }
+
+  // Visita al link de reservar (03/12/2026, para Movimientos). Una por
+  // celular/IP y local cada 30 min, para no llenar la tabla.
+  @HttpCode(HttpStatus.OK)
+  @Post("salons/:slug/visit")
+  async recordVisit(@Req() req: Request, @Param("slug") slug: string) {
+    if (!/^[a-z0-9-]{1,40}$/.test(slug)) return { ok: true };
+    if (!shouldCountVisit(`${getClientIp(req)}|${slug}`)) return { ok: true };
+    return this.peluqueriaService.recordVisit(slug);
   }
 
   @Post("salons/:slug/reservations")
@@ -123,7 +147,10 @@ export class PeluqueriaController {
       throw new HttpException("Demasiados intentos. Probá de nuevo en unos minutos.", HttpStatus.TOO_MANY_REQUESTS);
     }
     try {
-      return await this.authService.login(dto);
+      const result = await this.authService.login(dto);
+      // Ingreso del dueño como evento (la sesion se borra al salir).
+      await this.peluqueriaService.logEvent(result.user.salonId, result.user.id, "login");
+      return result;
     } catch (error) {
       if (error instanceof UnauthorizedException) recentFails(ip).push(Date.now());
       throw error;
@@ -134,7 +161,11 @@ export class PeluqueriaController {
   @Post("auth/logout")
   async logout(@Headers("authorization") authorization: string | undefined) {
     const token = extractBearerToken(authorization);
-    if (token) await this.authService.logout(token);
+    if (token) {
+      const owner = await this.authService.getOwnerForToken(token);
+      if (owner) await this.peluqueriaService.logEvent(owner.salonId, owner.id, "logout");
+      await this.authService.logout(token);
+    }
     return { ok: true };
   }
 
@@ -152,13 +183,13 @@ export class PeluqueriaController {
   @Post("admin/reservations")
   async createOwnerReservation(@Headers("authorization") authorization: string | undefined, @Body() dto: CreatePeluqueriaOwnerReservationDto) {
     const owner = await this.requireOwner(authorization);
-    return this.peluqueriaService.createOwnerReservation(owner.salonId, dto);
+    return this.peluqueriaService.createOwnerReservation(owner.salonId, dto, owner.id);
   }
 
   @Delete("admin/reservations/:id")
   async cancelOwnerReservation(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number) {
     const owner = await this.requireOwner(authorization);
-    return this.peluqueriaService.cancelOwnerReservation(owner.salonId, id);
+    return this.peluqueriaService.cancelOwnerReservation(owner.salonId, id, owner.id);
   }
 
   @HttpCode(HttpStatus.OK)
@@ -177,19 +208,19 @@ export class PeluqueriaController {
   @Put("admin/schedule")
   async saveSchedule(@Headers("authorization") authorization: string | undefined, @Body() dto: SavePeluqueriaScheduleDto) {
     const owner = await this.requireOwner(authorization);
-    return this.peluqueriaService.saveSchedule(owner.salonId, dto);
+    return this.peluqueriaService.saveSchedule(owner.salonId, dto, owner.id);
   }
 
   @Put("admin/theme")
   async saveTheme(@Headers("authorization") authorization: string | undefined, @Body() dto: SavePeluqueriaThemeDto) {
     const owner = await this.requireOwner(authorization);
-    return this.peluqueriaService.saveTheme(owner.salonId, dto.theme);
+    return this.peluqueriaService.saveTheme(owner.salonId, dto.theme, owner.id);
   }
 
   @Post("admin/barbers")
   async addBarber(@Headers("authorization") authorization: string | undefined, @Body() dto: CreatePeluqueriaBarberDto) {
     const owner = await this.requireOwner(authorization);
-    return this.peluqueriaService.addBarber(owner.salonId, dto.name);
+    return this.peluqueriaService.addBarber(owner.salonId, dto.name, owner.id);
   }
 
   @Patch("admin/barbers/:id")
@@ -199,7 +230,7 @@ export class PeluqueriaController {
     @Body() dto: UpdatePeluqueriaBarberDto
   ) {
     const owner = await this.requireOwner(authorization);
-    return this.peluqueriaService.updateBarber(owner.salonId, id, dto);
+    return this.peluqueriaService.updateBarber(owner.salonId, id, dto, owner.id);
   }
 
   private async requireOwner(authorization: string | undefined): Promise<PeluqueriaOwner> {

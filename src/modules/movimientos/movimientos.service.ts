@@ -45,7 +45,7 @@ const RESERVAS_TEST_SLUGS = [
   "9zxttne2he", // Lo de Ana
   "sgnk6enw2w" // Peluqueria de Juan (turnos de ejemplo)
 ];
-const RESERVAS_CLIENT_LABELS: Record<string, string> = { olympia: "Olympia (Matías)" };
+const RESERVAS_CLIENT_LABELS: Record<string, string> = { olympia: "Olympia (Matías)", lalita: "Lalita Nails (Lala)" };
 // Lista fija de arriba (nunca del pedido), para el "ultimo movimiento".
 const RESERVAS_REAL_SALONS_SQL = `SELECT id FROM saas_peluqueria_salons WHERE slug NOT IN (${RESERVAS_TEST_SLUGS.map((slug) => `'${slug}'`).join(", ")})`;
 
@@ -756,9 +756,11 @@ export class MovimientosService {
   private async reservasEvents(dayLabel?: string) {
     const { start, end } = dayRangeUtc(dayLabel);
     const [reservations, clients, logins, taps] = await Promise.all([
-      this.databaseService.query<(RowDataPacket & { t: string; slug: string; salon: string; peluquero: string; client_name: string; turno: string; hora: string })[]>(
-        `SELECT DATE_FORMAT(r.created_at, '%Y-%m-%dT%H:%i:%s') AS t, s.slug, s.name AS salon, r.peluquero, r.client_name,
-                DATE_FORMAT(r.reservation_date, '%d/%m') AS turno, r.reservation_time AS hora
+      this.databaseService.query<
+        (RowDataPacket & { id: number; t: string; slug: string; salon: string; peluquero: string; client_name: string; turno: string; hora: string; service_name: string | null })[]
+      >(
+        `SELECT r.id, DATE_FORMAT(r.created_at, '%Y-%m-%dT%H:%i:%s') AS t, s.slug, s.name AS salon, r.peluquero, r.client_name,
+                DATE_FORMAT(r.reservation_date, '%d/%m') AS turno, r.reservation_time AS hora, r.service_name
          FROM saas_peluqueria_reservations r JOIN saas_peluqueria_salons s ON s.id = r.salon_id
          WHERE r.created_at >= ? AND r.created_at < ? AND r.client_phone NOT LIKE '0990000%'`,
         [start, end]
@@ -774,28 +776,56 @@ export class MovimientosService {
          FROM saas_peluqueria_sessions se
          JOIN saas_peluqueria_users u ON u.id = se.user_id
          JOIN saas_peluqueria_salons s ON s.id = u.salon_id
-         WHERE se.created_at >= ? AND se.created_at < ?`,
+         WHERE se.created_at >= ? AND se.created_at < ?
+           AND se.created_at < COALESCE((SELECT MIN(occurred_at) FROM saas_peluqueria_events WHERE event = 'login'), '9999-12-31')`,
         [start, end]
       ),
-      // Toques del dueño: copiar su link o mandarlo por WhatsApp.
-      this.databaseService.query<(RowDataPacket & { t: string; slug: string; salon: string; username: string; event: string })[]>(
-        `SELECT DATE_FORMAT(e.occurred_at, '%Y-%m-%dT%H:%i:%s') AS t, s.slug, s.name AS salon, u.username, e.event
+      // Todo lo demas que pasa en la app (03/12/2026): toques del dueño (link,
+      // WhatsApp), visitas al link, reservas a mano, cancelaciones, cambios de
+      // configuracion y salidas. Las visitas no tienen usuario (LEFT JOIN).
+      this.databaseService.query<
+        (RowDataPacket & { t: string; slug: string; salon: string; username: string | null; event: string; detail: string | null; ref_id: number | null })[]
+      >(
+        `SELECT DATE_FORMAT(e.occurred_at, '%Y-%m-%dT%H:%i:%s') AS t, s.slug, s.name AS salon, u.username, e.event, e.detail, e.ref_id
          FROM saas_peluqueria_events e
          JOIN saas_peluqueria_salons s ON s.id = e.salon_id
-         JOIN saas_peluqueria_users u ON u.id = e.user_id
+         LEFT JOIN saas_peluqueria_users u ON u.id = e.user_id
          WHERE e.occurred_at >= ? AND e.occurred_at < ?`,
         [start, end]
       )
     ]);
-    const TAP_LABELS: Record<string, string> = { copy_link: "Copió el link", share_whatsapp: "Mandó el link por WhatsApp" };
+    const TAP_LABELS: Record<string, string> = {
+      copy_link: "Copió el link",
+      share_whatsapp: "Mandó el link por WhatsApp",
+      client_visit: "Abrieron el link de reservar",
+      cancel_reservation: "Canceló un turno",
+      schedule_saved: "Cambió el horario",
+      barber_added: "Agregó un trabajador",
+      barber_updated: "Editó un trabajador",
+      theme_changed: "Cambió los colores",
+      login: "Ingreso del dueño",
+      logout: "Cerró sesión",
+      reset_demo: "Reseteó la demo"
+    };
+    // La reserva a mano ya aparece como reserva (con otra etiqueta): el
+    // evento solo sirve para marcarla.
+    const manualIds = new Set(taps.filter((row) => row.event === "manual_reservation" && row.ref_id).map((row) => Number(row.ref_id)));
     return [
-      ...taps.map((row) => ({ t: row.t, slug: row.slug, salon: row.salon, label: TAP_LABELS[row.event] ?? row.event, detail: row.username })),
+      ...taps
+        .filter((row) => row.event !== "manual_reservation")
+        .map((row) => ({
+          t: row.t,
+          slug: row.slug,
+          salon: row.salon,
+          label: TAP_LABELS[row.event] ?? row.event,
+          detail: [row.detail, row.username].filter(Boolean).join(" · ") || "cliente"
+        })),
       ...reservations.map((row) => ({
         t: row.t,
         slug: row.slug,
         salon: row.salon,
-        label: "Reserva nueva",
-        detail: `${row.client_name} · ${row.peluquero} · turno ${row.turno} ${row.hora}`
+        label: manualIds.has(Number(row.id)) ? "Reserva agendada por el dueño" : "Reserva nueva (cliente)",
+        detail: [row.client_name, row.peluquero, `turno ${row.turno} ${row.hora}`, row.service_name].filter(Boolean).join(" · ")
       })),
       ...clients.map((row) => ({ t: row.t, slug: row.slug, salon: row.salon, label: "Cliente nuevo", detail: row.name })),
       ...logins.map((row) => ({ t: row.t, slug: row.slug, salon: row.salon, label: "Ingreso del dueño", detail: row.username }))
