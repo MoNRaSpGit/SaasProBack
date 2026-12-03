@@ -24,7 +24,7 @@ import { CreatePeluqueriaReservationDto } from "./dto/create-peluqueria-reservat
 import { CreatePeluqueriaBarberDto, UpdatePeluqueriaBarberDto } from "./dto/peluqueria-barber.dto";
 import { SavePeluqueriaScheduleDto } from "./dto/save-peluqueria-schedule.dto";
 import { SavePeluqueriaThemeDto } from "./dto/save-peluqueria-theme.dto";
-import { SetPeluqueriaClosedSlotDto } from "./dto/set-closed-slot.dto";
+import { SetPeluqueriaClosedSlotDto, SetPeluqueriaOptionalOpenDto } from "./dto/set-closed-slot.dto";
 import { LoginPeluqueriaOwnerDto } from "./dto/login-peluqueria-owner.dto";
 import { PeluqueriaAuthService } from "./peluqueria-auth.service";
 import { PeluqueriaService } from "./peluqueria.service";
@@ -226,6 +226,12 @@ export class PeluqueriaController {
   async setClosedSlot(@Headers("authorization") authorization: string | undefined, @Body() dto: SetPeluqueriaClosedSlotDto) {
     const owner = await this.requireOwner(authorization);
     return this.peluqueriaService.setClosedSlot(owner.salonId, owner.id, dto.date, dto.time, dto.closed);
+  }
+
+  @Put("admin/optional-open")
+  async setOptionalOpen(@Headers("authorization") authorization: string | undefined, @Body() dto: SetPeluqueriaOptionalOpenDto) {
+    const owner = await this.requireOwner(authorization);
+    return this.peluqueriaService.setOptionalOpen(owner.salonId, owner.id, dto.open);
   }
 
   @Put("admin/theme")

@@ -57,7 +57,14 @@ export function parseSchedule(raw: string): PeluqueriaSchedule {
       if (clean.length > 0) days[day] = clean;
     }
     const optionalTimes = Array.isArray(parsed.optionalTimes) ? parsed.optionalTimes.filter((time) => typeof time === "string" && TIME_PATTERN.test(time)) : [];
-    return optionalTimes.length > 0 ? { slotMinutes, days, optionalTimes } : { slotMinutes, days };
+    const result: PeluqueriaSchedule = { slotMinutes, days };
+    if (optionalTimes.length > 0) {
+      result.optionalTimes = optionalTimes;
+      result.optionalOpen = parsed.optionalOpen === true;
+    }
+    const maxDays = Number(parsed.maxDays);
+    if (Number.isInteger(maxDays) && maxDays >= 1 && maxDays <= 60) result.maxDays = maxDays;
+    return result;
   } catch {
     return { slotMinutes: 60, days: { 1: [["09:00", "19:00"]], 2: [["09:00", "19:00"]], 3: [["09:00", "19:00"]], 4: [["09:00", "19:00"]], 5: [["09:00", "19:00"]], 6: [["09:00", "19:00"]] } };
   }
@@ -89,6 +96,12 @@ export function overlappingSlots(schedule: PeluqueriaSchedule, dateKey: string, 
     const slotStart = toMinutes(slot);
     return slot !== time && slotStart < end && start < slotStart + schedule.slotMinutes;
   });
+}
+
+// Turnos que para la clienta estan ocupados todo el tiempo: los activables
+// mientras la dueña no los abra.
+export function lockedOptionalTimes(schedule: PeluqueriaSchedule): string[] {
+  return schedule.optionalOpen ? [] : (schedule.optionalTimes ?? []);
 }
 
 export function isValidSlot(schedule: PeluqueriaSchedule, dateKey: string, time: string): boolean {

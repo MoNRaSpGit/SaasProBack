@@ -7,6 +7,11 @@ export type PeluqueriaSchedule = {
   // Turnos "activables" (03/12/2026, Lalita): la dueña los puede cerrar un dia
   // puntual. Los cargamos nosotros; la pantalla de Configuracion no los toca.
   optionalTimes?: string[];
+  // Un solo boton (03/12/2026): true = los turnos activables estan abiertos
+  // todos los dias. Por defecto (false/ausente) quedan ocupados.
+  optionalOpen?: boolean;
+  // Hasta cuantos dias (corridos, contando hoy) se puede reservar. Sin valor: 14 dias habiles.
+  maxDays?: number;
 };
 
 export type PeluqueriaBarber = { id: number; name: string };

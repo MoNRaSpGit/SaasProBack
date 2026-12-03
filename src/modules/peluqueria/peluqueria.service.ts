@@ -4,7 +4,7 @@ import { DatabaseService } from "../../shared/database/database.service";
 import { CreatePeluqueriaOwnerReservationDto } from "./dto/create-owner-reservation.dto";
 import { CreatePeluqueriaReservationDto } from "./dto/create-peluqueria-reservation.dto";
 import { SavePeluqueriaScheduleDto } from "./dto/save-peluqueria-schedule.dto";
-import { addDays, DAYS_AHEAD, isValidSlot, montevideoNow, overlappingSlots, normalizePhone, parseSchedule, parseServices, serviceLabel, validateScheduleInput } from "./peluqueria-schedule";
+import { addDays, buildSlotsForWeekday, DAYS_AHEAD, isValidSlot, lockedOptionalTimes, montevideoNow, overlappingSlots, weekdayOf, normalizePhone, parseSchedule, parseServices, serviceLabel, validateScheduleInput } from "./peluqueria-schedule";
 import { PeluqueriaAdminSettings, PeluqueriaBusySlot, PeluqueriaReservation, PeluqueriaSalonPublic } from "./peluqueria.types";
 
 type SalonRow = RowDataPacket & { id: number; slug: string; name: string; logo_url: string | null; schedule_json: string; services_json: string | null; theme: string | null };
@@ -96,7 +96,25 @@ export class PeluqueriaService {
       const date = toMysqlDate(row.reservation_date);
       return [row.reservation_time, ...overlappingSlots(schedule, date, row.reservation_time)].map((time) => ({ date, time }));
     });
-    return [...taken, ...closed];
+    // Turno activable cerrado (boton unico): ocupado todos los dias.
+    const locked = lockedOptionalTimes(schedule);
+    const lockedSlots: PeluqueriaBusySlot[] = [];
+    for (let date = from; locked.length > 0 && date <= to && lockedSlots.length < 400; date = addDays(date, 1)) {
+      const daySlots = buildSlotsForWeekday(schedule, weekdayOf(date));
+      for (const time of locked) if (daySlots.includes(time)) lockedSlots.push({ date, time });
+    }
+    return [...taken, ...closed, ...lockedSlots];
+  }
+
+  // Boton unico (03/12/2026): abre o cierra el turno activable para todos los dias.
+  async setOptionalOpen(salonId: number, userId: number | null, open: boolean): Promise<{ open: boolean }> {
+    const rows = await this.databaseService.query<SalonRow[]>(`SELECT schedule_json FROM saas_peluqueria_salons WHERE id = ? LIMIT 1`, [salonId]);
+    if (!rows[0]) throw new NotFoundException("Peluquería no encontrada");
+    const schedule = parseSchedule(rows[0].schedule_json);
+    if (!schedule.optionalTimes?.length) throw new BadRequestException("Este local no tiene turnos para activar.");
+    await this.databaseService.execute(`UPDATE saas_peluqueria_salons SET schedule_json = ? WHERE id = ?`, [JSON.stringify({ ...schedule, optionalOpen: open }), salonId]);
+    await this.logEvent(salonId, userId, open ? "slot_opened" : "slot_closed", `${schedule.optionalTimes.join(", ")} (todos los días)`);
+    return { open };
   }
 
   // Turnos cerrados por la dueña entre dos fechas (03/12/2026).
@@ -236,8 +254,12 @@ export class PeluqueriaService {
     if ("error" in result) throw new BadRequestException(result.error);
     // Los turnos activables no se editan desde Configuracion: se conservan.
     const current = await this.databaseService.query<(RowDataPacket & { schedule_json: string })[]>(`SELECT schedule_json FROM saas_peluqueria_salons WHERE id = ? LIMIT 1`, [salonId]);
-    const optionalTimes = current[0] ? parseSchedule(current[0].schedule_json).optionalTimes : undefined;
-    const toSave = optionalTimes?.length ? { ...result.schedule, optionalTimes } : result.schedule;
+    const old = current[0] ? parseSchedule(current[0].schedule_json) : null;
+    const toSave = {
+      ...result.schedule,
+      ...(old?.optionalTimes?.length ? { optionalTimes: old.optionalTimes, optionalOpen: old.optionalOpen === true } : {}),
+      ...(old?.maxDays ? { maxDays: old.maxDays } : {})
+    };
     await this.databaseService.execute(`UPDATE saas_peluqueria_salons SET schedule_json = ? WHERE id = ?`, [JSON.stringify(toSave), salonId]);
     await this.logEvent(salonId, userId, "schedule_saved", `turnos de ${dto.slotMinutes} min`);
     return this.getAdminSettings(salonId);
@@ -373,7 +395,8 @@ export class PeluqueriaService {
     // El servidor valida el horario (no alcanza con lo que muestre la pantalla).
     const schedule = parseSchedule(salon.schedule_json);
     const now = montevideoNow();
-    if (dto.date < now.date || dto.date > addDays(now.date, DAYS_AHEAD + 1)) {
+    const lastDay = schedule.maxDays && !byOwner ? addDays(now.date, schedule.maxDays - 1) : addDays(now.date, DAYS_AHEAD + 1);
+    if (dto.date < now.date || dto.date > lastDay) {
       throw new BadRequestException("Esa fecha no está disponible para reservar.");
     }
     if (!isValidSlot(schedule, dto.date, dto.time)) {
@@ -381,6 +404,9 @@ export class PeluqueriaService {
     }
     if (!byOwner && dto.date === now.date && dto.time <= now.time) {
       throw new BadRequestException("Ese horario ya pasó.");
+    }
+    if (!byOwner && lockedOptionalTimes(schedule).includes(dto.time)) {
+      throw new ConflictException("Ese horario ya fue reservado. Elegí otro.");
     }
     if (!byOwner) {
       const closed = await this.databaseService.query<RowDataPacket[]>(

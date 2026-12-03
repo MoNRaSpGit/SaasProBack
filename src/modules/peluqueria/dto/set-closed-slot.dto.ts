@@ -11,3 +11,9 @@ export class SetPeluqueriaClosedSlotDto {
   @IsBoolean()
   closed!: boolean;
 }
+
+// Boton unico: abrir o cerrar el turno activable para todos los dias.
+export class SetPeluqueriaOptionalOpenDto {
+  @IsBoolean()
+  open!: boolean;
+}
