@@ -198,6 +198,16 @@ export class EmeService {
     return cost;
   }
 
+  // Descuento (03/12/2026): el unico renglon que puede ir en negativo es el de
+  // productId "descuento", una sola vez, y el pedido no puede quedar en negativo.
+  private checkDiscount(lines: EmeOrderLineDto[]) {
+    const negatives = lines.filter((line) => line.price < 0);
+    if (negatives.some((line) => line.productId !== "descuento" || line.qty !== 1) || negatives.length > 1) {
+      throw new BadRequestException("Solo el descuento puede restar.");
+    }
+    if (lines.reduce((sum, line) => sum + line.price * line.qty, 0) < 0) throw new BadRequestException("El descuento no puede ser mayor que el pedido.");
+  }
+
   private async insertLines(connection: PoolConnection, orderId: string, lines: EmeOrderLineDto[]) {
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
@@ -277,6 +287,7 @@ export class EmeService {
       const [rows] = await connection.query<(RowDataPacket & { status: string })[]>(`SELECT status FROM saas_eme_orders WHERE id = ? AND workspace_id = ? FOR UPDATE`, [id, ws]);
       if (!rows[0]) throw new NotFoundException("Pedido no encontrado.");
       if (rows[0].status === "rechazado") throw new BadRequestException("Ese pedido está anulado.");
+      this.checkDiscount(dto.lines);
       const total = dto.lines.reduce((sum, line) => sum + line.price * line.qty, 0);
       const cost = await this.linesCost(connection, dto.lines);
       await connection.query(`DELETE m FROM saas_eme_order_item_mods m JOIN saas_eme_order_items i ON i.id = m.item_id WHERE i.order_id = ?`, [id]);
@@ -290,6 +301,7 @@ export class EmeService {
   }
 
   async createOrder(ws: number, dto: CreateEmeOrderDto): Promise<EmeStateResponse & { orderNumber: number }> {
+    this.checkDiscount(dto.lines);
     const orderNumber = await this.databaseService.withTransaction(async (connection) => {
       const [numberRows] = await connection.query<(RowDataPacket & { next: number })[]>(`SELECT COALESCE(MAX(number), 0) + 1 AS next FROM saas_eme_orders WHERE workspace_id = ? FOR UPDATE`, [ws]);
       const number = Number(numberRows[0].next);

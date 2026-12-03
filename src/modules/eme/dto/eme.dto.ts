@@ -21,8 +21,10 @@ export class EmeOrderLineDto {
   @MaxLength(120)
   baseName?: string;
 
+  // 03/12/2026: puede ser negativo SOLO en el renglon de descuento (productId
+  // "descuento"); el servicio lo controla.
   @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(0)
+  @Min(-1_000_000)
   @Max(1_000_000)
   price!: number;
 
