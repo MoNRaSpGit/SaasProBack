@@ -1,4 +1,31 @@
-import { PeluqueriaSchedule } from "./peluqueria.types";
+import { PeluqueriaSchedule, PeluqueriaServiceItem } from "./peluqueria.types";
+
+// Servicios del local (columna services_json, la cargamos nosotros). Permisivo:
+// si falta o esta roto, el local queda sin servicios y se reserva como siempre.
+export function parseServices(raw: string | null): PeluqueriaServiceItem[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is PeluqueriaServiceItem =>
+          typeof item?.id === "string" && typeof item?.name === "string" && typeof item?.group === "string"
+      )
+      .map((item) => ({
+        id: item.id,
+        group: item.group,
+        name: item.name,
+        price: Number.isFinite(Number(item.price)) && item.price !== null ? Number(item.price) : null
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export function serviceLabel(service: PeluqueriaServiceItem): string {
+  return `${service.group}: ${service.name}`;
+}
 
 // Cuantos dias hacia adelante se puede reservar.
 export const DAYS_AHEAD = 14;

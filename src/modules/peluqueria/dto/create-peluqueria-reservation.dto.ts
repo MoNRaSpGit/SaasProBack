@@ -1,5 +1,5 @@
 import { Type } from "class-transformer";
-import { IsInt, IsString, Matches, MaxLength, Min, MinLength } from "class-validator";
+import { IsInt, IsOptional, IsString, Matches, MaxLength, Min, MinLength } from "class-validator";
 
 export class CreatePeluqueriaReservationDto {
   @Type(() => Number)
@@ -24,4 +24,10 @@ export class CreatePeluqueriaReservationDto {
   @MinLength(6)
   @MaxLength(40)
   clientPhone!: string;
+
+  // Obligatorio solo si el local tiene servicios (lo valida el servicio).
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  serviceId?: string;
 }

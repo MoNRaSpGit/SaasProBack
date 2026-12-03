@@ -4,10 +4,10 @@ import { DatabaseService } from "../../shared/database/database.service";
 import { CreatePeluqueriaOwnerReservationDto } from "./dto/create-owner-reservation.dto";
 import { CreatePeluqueriaReservationDto } from "./dto/create-peluqueria-reservation.dto";
 import { SavePeluqueriaScheduleDto } from "./dto/save-peluqueria-schedule.dto";
-import { addDays, DAYS_AHEAD, isValidSlot, montevideoNow, normalizePhone, parseSchedule, validateScheduleInput } from "./peluqueria-schedule";
+import { addDays, DAYS_AHEAD, isValidSlot, montevideoNow, normalizePhone, parseSchedule, parseServices, serviceLabel, validateScheduleInput } from "./peluqueria-schedule";
 import { PeluqueriaAdminSettings, PeluqueriaBusySlot, PeluqueriaReservation, PeluqueriaSalonPublic } from "./peluqueria.types";
 
-type SalonRow = RowDataPacket & { id: number; slug: string; name: string; logo_url: string | null; schedule_json: string };
+type SalonRow = RowDataPacket & { id: number; slug: string; name: string; logo_url: string | null; schedule_json: string; services_json: string | null };
 type BarberRow = RowDataPacket & { id: number; name: string };
 type ReservationRow = RowDataPacket & {
   id: number;
@@ -18,6 +18,7 @@ type ReservationRow = RowDataPacket & {
   client_name: string;
   client_phone: string;
   client_visits: number | null;
+  service_name: string | null;
   created_at: string;
 };
 
@@ -40,6 +41,7 @@ function mapRow(row: ReservationRow): PeluqueriaReservation {
     clientName: row.client_name,
     clientPhone: row.client_phone,
     clientVisits: Number(row.client_visits ?? 0),
+    service: row.service_name ?? null,
     createdAt: row.created_at
   };
 }
@@ -50,7 +52,7 @@ export class PeluqueriaService {
 
   private async getSalonRow(slug: string): Promise<SalonRow> {
     const rows = await this.databaseService.query<SalonRow[]>(
-      `SELECT id, slug, name, logo_url, schedule_json FROM saas_peluqueria_salons WHERE slug = ? LIMIT 1`,
+      `SELECT id, slug, name, logo_url, schedule_json, services_json FROM saas_peluqueria_salons WHERE slug = ? LIMIT 1`,
       [slug.trim().toLowerCase()]
     );
     if (!rows[0]) throw new NotFoundException("Peluquería no encontrada");
@@ -70,7 +72,8 @@ export class PeluqueriaService {
       name: salon.name,
       logoUrl: salon.logo_url,
       barbers: barbers.map((barber) => ({ id: barber.id, name: barber.name })),
-      schedule: parseSchedule(salon.schedule_json)
+      schedule: parseSchedule(salon.schedule_json),
+      services: parseServices(salon.services_json)
     };
   }
 
@@ -92,7 +95,7 @@ export class PeluqueriaService {
   async listReservations(salonId: number): Promise<PeluqueriaReservation[]> {
     const rows = await this.databaseService.query<ReservationRow[]>(
       `SELECT r.id, r.barber_id, r.peluquero, r.reservation_date, r.reservation_time, r.client_name, r.client_phone,
-              c.visits AS client_visits, r.created_at
+              c.visits AS client_visits, r.service_name, r.created_at
        FROM saas_peluqueria_reservations r
        LEFT JOIN saas_peluqueria_clients c ON c.id = r.client_id
        WHERE r.salon_id = ?
@@ -108,7 +111,7 @@ export class PeluqueriaService {
   async listDemoReservations(): Promise<PeluqueriaReservation[]> {
     const salon = await this.getSalonRow("demo");
     const rows = await this.databaseService.query<ReservationRow[]>(
-      `SELECT id, barber_id, peluquero, reservation_date, reservation_time, client_name, client_phone, created_at
+      `SELECT id, barber_id, peluquero, reservation_date, reservation_time, client_name, client_phone, service_name, created_at
        FROM saas_peluqueria_reservations
        WHERE salon_id = ? AND reservation_date >= ?
        ORDER BY id DESC
@@ -227,7 +230,7 @@ export class PeluqueriaService {
   // Turno cargado por el dueño en SU local (salonId sale de su sesion).
   async createOwnerReservation(salonId: number, dto: CreatePeluqueriaOwnerReservationDto) {
     const rows = await this.databaseService.query<SalonRow[]>(
-      `SELECT id, slug, name, logo_url, schedule_json FROM saas_peluqueria_salons WHERE id = ? LIMIT 1`,
+      `SELECT id, slug, name, logo_url, schedule_json, services_json FROM saas_peluqueria_salons WHERE id = ? LIMIT 1`,
       [salonId]
     );
     if (!rows[0]) throw new NotFoundException("Peluquería no encontrada");
@@ -292,12 +295,20 @@ export class PeluqueriaService {
     const clientName = dto.clientName.trim();
     if (clientName.length < 2) throw new BadRequestException("Poné el nombre.");
 
+    // Servicio: si el local tiene, la clienta tiene que elegir uno de la lista
+    // (el dueño puede dejarlo vacio). Se guarda el texto, por si despues cambia la lista.
+    const services = parseServices(salon.services_json);
+    const service = dto.serviceId ? services.find((item) => item.id === dto.serviceId) : undefined;
+    if (dto.serviceId && !service) throw new BadRequestException("Ese servicio no existe en este local.");
+    if (!service && services.length > 0 && !byOwner) throw new BadRequestException("Elegí el servicio.");
+    const serviceName = service ? serviceLabel(service) : null;
+
     let reservationId: number;
     try {
       const result = await this.databaseService.execute<ResultSetHeader>(
-        `INSERT INTO saas_peluqueria_reservations (salon_id, barber_id, peluquero, reservation_date, reservation_time, client_name, client_phone)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [salon.id, barber.id, barber.name, dto.date, dto.time, clientName, clientPhone]
+        `INSERT INTO saas_peluqueria_reservations (salon_id, barber_id, peluquero, reservation_date, reservation_time, client_name, client_phone, service_name)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [salon.id, barber.id, barber.name, dto.date, dto.time, clientName, clientPhone, serviceName]
       );
       reservationId = result.insertId;
     } catch (error) {

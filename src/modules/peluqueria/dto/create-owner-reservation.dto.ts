@@ -26,4 +26,10 @@ export class CreatePeluqueriaOwnerReservationDto {
   @IsString()
   @MaxLength(40)
   clientPhone?: string;
+
+  // Opcional para el dueño, aunque el local tenga servicios.
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  serviceId?: string;
 }
