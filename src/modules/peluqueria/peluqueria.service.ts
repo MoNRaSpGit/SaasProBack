@@ -295,12 +295,12 @@ export class PeluqueriaService {
     const clientName = dto.clientName.trim();
     if (clientName.length < 2) throw new BadRequestException("Poné el nombre.");
 
-    // Servicio: si el local tiene, la clienta tiene que elegir uno de la lista
-    // (el dueño puede dejarlo vacio). Se guarda el texto, por si despues cambia la lista.
+    // Servicio OPCIONAL (03/12/2026, pedido: "que la reserva siga siendo por
+    // hora y lo demas medio opcional"). Si viene, tiene que ser de la lista del
+    // local. Se guarda el texto, por si despues cambia la lista.
     const services = parseServices(salon.services_json);
     const service = dto.serviceId ? services.find((item) => item.id === dto.serviceId) : undefined;
     if (dto.serviceId && !service) throw new BadRequestException("Ese servicio no existe en este local.");
-    if (!service && services.length > 0 && !byOwner) throw new BadRequestException("Elegí el servicio.");
     const serviceName = service ? serviceLabel(service) : null;
 
     let reservationId: number;

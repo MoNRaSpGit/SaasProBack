@@ -25,7 +25,7 @@ export class CreatePeluqueriaReservationDto {
   @MaxLength(40)
   clientPhone!: string;
 
-  // Obligatorio solo si el local tiene servicios (lo valida el servicio).
+  // Opcional; si viene, tiene que ser de la lista del local.
   @IsOptional()
   @IsString()
   @MaxLength(40)
