@@ -395,6 +395,24 @@ export class DistribuidoraService {
     return rows.map(mapOrder);
   }
 
+  // Panel de Ventas > Mes (04/12/2026): totales por dia (hora de Montevideo,
+  // UTC-3; created_at se guarda en UTC) y por vendedor de UN mes. Solo sumas,
+  // sin los pedidos: liviano (cuidar el consumo de Render) y sin el tope de 200.
+  async dailyTotals(month: string): Promise<Array<{ date: string; soldBy: string | null; count: number; total: number }>> {
+    const [year, monthNumber] = month.split("-").map(Number);
+    const from = new Date(Date.UTC(year, monthNumber - 1, 1, 3));
+    const to = new Date(Date.UTC(year, monthNumber, 1, 3));
+    const rows = await this.databaseService.query<RowDataPacket[]>(
+      `SELECT DATE_FORMAT(DATE_SUB(created_at, INTERVAL 3 HOUR), '%Y-%m-%d') AS day, sold_by, COUNT(*) AS n, SUM(total) AS total
+         FROM saas_distribuidora_orders
+        WHERE created_at >= ? AND created_at < ?
+        GROUP BY day, sold_by
+        ORDER BY day ASC`,
+      [from, to]
+    );
+    return rows.map((row) => ({ date: String(row.day), soldBy: row.sold_by ?? null, count: Number(row.n), total: roundMoney(Number(row.total)) }));
+  }
+
   async getOrder(orderId: number): Promise<DistribuidoraOrder> {
     const rows = await this.databaseService.query<OrderRow[]>(
       `SELECT ${ORDER_COLUMNS} FROM saas_distribuidora_orders WHERE id = ?`,

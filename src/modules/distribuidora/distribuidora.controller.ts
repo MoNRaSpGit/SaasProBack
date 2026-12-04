@@ -194,6 +194,15 @@ export class DistribuidoraController {
     return this.distribuidoraService.listOrders(status as DistribuidoraOrderStatus | undefined);
   }
 
+  // Ventas > Mes (04/12/2026): totales por dia de un mes (?month=AAAA-MM). Solo admin.
+  @Get("orders/daily-totals")
+  async dailyTotals(@Headers("authorization") authorization: string | undefined, @Query("month") month?: string) {
+    const user = await this.distribuidoraAuthService.requireUser(authorization);
+    this.distribuidoraAuthService.requireAdmin(user);
+    if (!month || !/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)) throw new BadRequestException("month tiene que ser AAAA-MM");
+    return this.distribuidoraService.dailyTotals(month);
+  }
+
   @Get("orders/:id")
   async getOrder(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) orderId: number) {
     await this.distribuidoraAuthService.requireUser(authorization);
