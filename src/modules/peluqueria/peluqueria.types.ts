@@ -21,7 +21,7 @@ export type PeluqueriaBarber = { id: number; name: string };
 export type PeluqueriaServiceItem = { id: string; group: string; name: string; price: number | null };
 
 // Estilos de colores (03/12/2026). "estandar" = el oscuro de siempre.
-export const PELUQUERIA_THEMES = ["estandar", "rosa", "nude", "lavanda", "verdeagua"];
+export const PELUQUERIA_THEMES = ["estandar", "rosa", "nude", "lavanda", "verdeagua", "celeste", "durazno", "dorado"];
 
 export type PeluqueriaSalonPublic = {
   slug: string;
