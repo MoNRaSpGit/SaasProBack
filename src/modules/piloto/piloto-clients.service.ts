@@ -7,13 +7,14 @@ import { CreatePilotoAccountEntryDto } from "./dto/create-piloto-account-entry.d
 import { CreatePilotoClientDto } from "./dto/create-piloto-client.dto";
 import { CreatePilotoCreditSaleDto, CreatePilotoAccountPaymentDto } from "./dto/create-piloto-credit.dto";
 import { PilotoService } from "./piloto.service";
-import { PilotoAccountEntry, PilotoAccountPayment, PilotoClient } from "./piloto.types";
+import { PilotoAccountEntry, PilotoAccountPayment, PilotoClient, PilotoClientBook } from "./piloto.types";
 
 type PilotoClientRow = RowDataPacket & {
   id: number;
   name: string;
   phone: string | null;
   address: string | null;
+  book: PilotoClientBook;
   created_at: string | Date;
   deleted_at: string | Date | null;
 };
@@ -48,6 +49,7 @@ function mapClient(row: PilotoClientRow): PilotoClient {
     name: row.name,
     phone: row.phone,
     address: row.address,
+    book: row.book ?? "libreta",
     createdAt: toIsoString(row.created_at),
     deletedAt: row.deleted_at ? toIsoString(row.deleted_at) : null
   };
@@ -108,8 +110,8 @@ export class PilotoClientsService {
 
   async createClient(dto: CreatePilotoClientDto): Promise<PilotoClient> {
     const result = await this.databaseService.execute<ResultSetHeader>(
-      `INSERT INTO saas_piloto_clients (name, phone, address) VALUES (?, ?, ?)`,
-      [dto.name.trim(), dto.phone?.trim() || null, dto.address?.trim() || null]
+      `INSERT INTO saas_piloto_clients (name, phone, address, book) VALUES (?, ?, ?, ?)`,
+      [dto.name.trim(), dto.phone?.trim() || null, dto.address?.trim() || null, dto.book ?? "libreta"]
     );
     const rows = await this.databaseService.query<PilotoClientRow[]>(
       `SELECT * FROM saas_piloto_clients WHERE id = ?`,

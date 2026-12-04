@@ -92,9 +92,14 @@ export type PilotoClient = {
   name: string;
   phone: string | null;
   address: string | null;
+  // Cuaderno o libreta: las dos listas en papel del local (04/12/2026).
+  book: PilotoClientBook;
   createdAt: string;
   deletedAt: string | null;
 };
+
+export const PILOTO_CLIENT_BOOKS = ["cuaderno", "libreta"] as const;
+export type PilotoClientBook = (typeof PILOTO_CLIENT_BOOKS)[number];
 
 export type PilotoAccountEntryItem = {
   productName: string;
