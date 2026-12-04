@@ -162,7 +162,11 @@ const LOGICLAB_SECTIONS: Record<string, string> = {
   // 04/12: portada centrada en el rubro
   compartir: "tocó «Pasale esta página a alguien»",
   sonido: "le activó el sonido al video",
-  "pie-sin-rubro": "el final sin elegir rubro"
+  "pie-sin-rubro": "el final sin elegir rubro",
+  // Fase 2 (04/12): globito al lado del WhatsApp
+  globito: "globito «¿Te ayudo a elegir?»",
+  "globito-visto": "le apareció el globito «¿Te ayudo a elegir?»",
+  "globito-cerro": "cerró el globito"
 };
 
 // Cada tabla de auditoria de este monorepo tiene sus propias columnas (no
