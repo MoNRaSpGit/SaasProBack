@@ -158,7 +158,11 @@ const LOGICLAB_SECTIONS: Record<string, string> = {
   preguntas: "preguntas frecuentes",
   clientes: "los clientes",
   salio: "Salió de la página",
-  volvio: "Volvió a la página"
+  volvio: "Volvió a la página",
+  // 04/12: portada centrada en el rubro
+  compartir: "tocó «Pasale esta página a alguien»",
+  sonido: "le activó el sonido al video",
+  "pie-sin-rubro": "el final sin elegir rubro"
 };
 
 // Cada tabla de auditoria de este monorepo tiene sus propias columnas (no
