@@ -18,6 +18,7 @@ import {
   UnauthorizedException
 } from "@nestjs/common";
 import type { Request } from "express";
+import { CancelPeluqueriaClientReservationDto } from "./dto/cancel-client-reservation.dto";
 import { CreatePeluqueriaOwnerEventDto } from "./dto/create-owner-event.dto";
 import { CreatePeluqueriaOwnerReservationDto } from "./dto/create-owner-reservation.dto";
 import { CreatePeluqueriaReservationDto } from "./dto/create-peluqueria-reservation.dto";
@@ -137,6 +138,13 @@ export class PeluqueriaController {
     return this.peluqueriaService.createReservation(slug, dto);
   }
 
+  // La clienta cancela su turno con la llave que le dimos al reservar (04/12/2026).
+  @HttpCode(HttpStatus.OK)
+  @Post("salons/:slug/reservations/:id/cancel")
+  cancelClientReservation(@Param("slug") slug: string, @Param("id", ParseIntPipe) id: number, @Body() dto: CancelPeluqueriaClientReservationDto) {
+    return this.peluqueriaService.cancelClientReservation(slug, id, dto.token);
+  }
+
   // Publica a proposito y solo para la demo (ver listDemoReservations).
   @Get("demo/reservations")
   listDemoReservations() {
@@ -195,9 +203,16 @@ export class PeluqueriaController {
   }
 
   @Get("admin/reservations")
-  async listReservations(@Headers("authorization") authorization: string | undefined) {
+  async listReservations(@Headers("authorization") authorization: string | undefined, @Query("withCancels") withCancels?: string) {
     const owner = await this.requireOwner(authorization);
-    return this.peluqueriaService.listReservations(owner.salonId);
+    // Con ?withCancels=1 (04/12/2026) vienen tambien las cancelaciones de
+    // clientas, en el mismo refresco. Sin el parametro, igual que antes.
+    if (withCancels !== "1") return this.peluqueriaService.listReservations(owner.salonId);
+    const [reservations, cancellations] = await Promise.all([
+      this.peluqueriaService.listReservations(owner.salonId),
+      this.peluqueriaService.listClientCancellations(owner.salonId)
+    ]);
+    return { reservations, cancellations };
   }
 
   @Post("admin/reservations")

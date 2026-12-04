@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { createHash, randomBytes } from "crypto";
 import { ResultSetHeader, RowDataPacket } from "mysql2";
 import { DatabaseService } from "../../shared/database/database.service";
 import { CreatePeluqueriaOwnerReservationDto } from "./dto/create-owner-reservation.dto";
@@ -44,6 +45,10 @@ function mapRow(row: ReservationRow): PeluqueriaReservation {
     service: row.service_name ?? null,
     createdAt: row.created_at
   };
+}
+
+function hashCancelToken(token: string) {
+  return createHash("sha256").update(token).digest("hex");
 }
 
 @Injectable()
@@ -332,8 +337,64 @@ export class PeluqueriaService {
     return this.getAdminSettings(salonId);
   }
 
-  async createReservation(slug: string, dto: CreatePeluqueriaReservationDto): Promise<{ id: number; peluquero: string; date: string; time: string }> {
-    return this.reserve(await this.getSalonRow(slug), dto, false);
+  async createReservation(slug: string, dto: CreatePeluqueriaReservationDto): Promise<{ id: number; peluquero: string; date: string; time: string; cancelToken?: string }> {
+    const result = await this.reserve(await this.getSalonRow(slug), dto, false);
+    // Llave para que la clienta cancele desde SU celular (04/12/2026). Se
+    // guarda solo el hash; si falla, la reserva igual queda hecha.
+    const cancelToken = randomBytes(24).toString("base64url");
+    try {
+      await this.databaseService.execute(`UPDATE saas_peluqueria_reservations SET cancel_token_hash = ? WHERE id = ?`, [hashCancelToken(cancelToken), result.id]);
+      return { ...result, cancelToken };
+    } catch {
+      return result;
+    }
+  }
+
+  // La clienta cancela su turno (04/12/2026). Solo con la llave de esa reserva
+  // y antes de que empiece. Igual que la ✕ del dueño: se borra y el horario
+  // queda libre; el detalle queda en Movimientos y el dueño ve el aviso.
+  async cancelClientReservation(slug: string, reservationId: number, token: string): Promise<{ ok: true }> {
+    const salon = await this.getSalonRow(slug);
+    const rows = await this.databaseService.query<
+      (RowDataPacket & { client_id: number | null; client_name: string; client_phone: string; peluquero: string; fecha: string; turno: string; hora: string; service_name: string | null })[]
+    >(
+      `SELECT client_id, client_name, client_phone, peluquero, DATE_FORMAT(reservation_date, '%Y-%m-%d') AS fecha,
+              DATE_FORMAT(reservation_date, '%d/%m') AS turno, reservation_time AS hora, service_name
+       FROM saas_peluqueria_reservations WHERE id = ? AND salon_id = ? AND cancel_token_hash = ? LIMIT 1`,
+      [reservationId, salon.id, hashCancelToken(token)]
+    );
+    const row = rows[0];
+    if (!row) throw new NotFoundException("Ese turno ya no existe.");
+    const now = montevideoNow();
+    if (row.fecha < now.date || (row.fecha === now.date && row.hora <= now.time)) {
+      throw new BadRequestException("Ese turno ya empezó. Para cancelarlo, escribile al local.");
+    }
+    const result = await this.databaseService.execute<ResultSetHeader>(
+      `DELETE FROM saas_peluqueria_reservations WHERE id = ? AND salon_id = ?`,
+      [reservationId, salon.id]
+    );
+    if (result.affectedRows === 1) {
+      const detail = [row.client_name, row.client_phone, row.peluquero, `turno ${row.turno} ${row.hora}`, row.service_name].filter(Boolean).join(" · ");
+      await this.logEvent(salon.id, null, "client_cancel", detail, reservationId);
+      if (row.client_id) {
+        await this.databaseService.execute(
+          `UPDATE saas_peluqueria_clients SET visits = GREATEST(visits - 1, 0) WHERE id = ? AND salon_id = ?`,
+          [row.client_id, salon.id]
+        );
+      }
+    }
+    return { ok: true };
+  }
+
+  // Avisos para el panel del dueño: cancelaciones de clientas de las ultimas 2 semanas.
+  async listClientCancellations(salonId: number): Promise<{ id: number; detail: string; at: string }[]> {
+    const rows = await this.databaseService.query<(RowDataPacket & { id: number; detail: string | null; at: string })[]>(
+      `SELECT id, detail, DATE_FORMAT(occurred_at, '%Y-%m-%dT%H:%i:%sZ') AS at FROM saas_peluqueria_events
+       WHERE salon_id = ? AND event = 'client_cancel' AND occurred_at >= NOW() - INTERVAL 14 DAY
+       ORDER BY id DESC LIMIT 20`,
+      [salonId]
+    );
+    return rows.map((row) => ({ id: Number(row.id), detail: row.detail ?? "", at: row.at }));
   }
 
   // Turno cargado por el dueño en SU local (salonId sale de su sesion).

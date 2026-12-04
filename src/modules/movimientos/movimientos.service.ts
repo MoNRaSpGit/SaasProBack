@@ -809,6 +809,7 @@ export class MovimientosService {
       client_prices: "Vieron los precios",
       client_calendar: "Abrieron el calendario (más fechas)",
       cancel_reservation: "Canceló un turno",
+      client_cancel: "La clienta canceló su turno",
       schedule_saved: "Cambió el horario",
       barber_added: "Agregó un trabajador",
       barber_updated: "Editó un trabajador",
