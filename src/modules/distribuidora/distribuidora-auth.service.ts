@@ -48,7 +48,7 @@ export class DistribuidoraAuthService {
 
   async login(dto: LoginDistribuidoraUserDto): Promise<{ user: DistribuidoraUser; token: string }> {
     const rows = await this.databaseService.query<UserRow[]>(
-      `SELECT id, username, password_hash, full_name, role FROM saas_distribuidora_users WHERE username = ? LIMIT 1`,
+      `SELECT id, username, password_hash, full_name, role FROM saas_distribuidora_users WHERE username = ? AND active = 1 LIMIT 1`,
       [dto.username.trim().toLowerCase()]
     );
     const row = rows[0];
@@ -87,10 +87,11 @@ export class DistribuidoraAuthService {
   }
 
   // Para la pestaña Comisión del admin: cuanto se le paga a cada
-  // vendedor segun lo que vendio.
+  // vendedor segun lo que vendio. Solo usuarios ACTIVOS (04/12/2026): los
+  // desactivados (ej. Valeria) no entran, no se listan y no aparecen en la grafica.
   async listUsers(): Promise<DistribuidoraUserSummary[]> {
     const rows = await this.databaseService.query<UserSummaryRow[]>(
-      `SELECT id, username, full_name, role, commission_percent FROM saas_distribuidora_users ORDER BY role DESC, full_name ASC`
+      `SELECT id, username, full_name, role, commission_percent FROM saas_distribuidora_users WHERE active = 1 ORDER BY role DESC, full_name ASC`
     );
     return rows.map((row) => this.mapUserSummary(row));
   }
@@ -136,7 +137,7 @@ export class DistribuidoraAuthService {
     }
 
     const userRows = await this.databaseService.query<UserRow[]>(
-      `SELECT id, username, password_hash, full_name, role FROM saas_distribuidora_users WHERE id = ? LIMIT 1`,
+      `SELECT id, username, password_hash, full_name, role FROM saas_distribuidora_users WHERE id = ? AND active = 1 LIMIT 1`,
       [session.user_id]
     );
     return userRows[0] ? this.mapUser(userRows[0]) : null;
