@@ -243,9 +243,10 @@ export class PeluqueriaService {
   }
 
   // Alguien abrio el link de reservar de un local (sin login).
-  async recordVisit(slug: string): Promise<{ ok: true }> {
+  // event: "client_visit" (abrio el link) o "client_prices" (miro los precios, 04/12/2026).
+  async recordVisit(slug: string, event: "client_visit" | "client_prices" = "client_visit"): Promise<{ ok: true }> {
     const salon = await this.getSalonRow(slug);
-    await this.logEvent(salon.id, null, "client_visit");
+    await this.logEvent(salon.id, null, event);
     return { ok: true };
   }
 

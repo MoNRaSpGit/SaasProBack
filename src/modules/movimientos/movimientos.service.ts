@@ -806,6 +806,7 @@ export class MovimientosService {
       copy_link: "Copió el link",
       share_whatsapp: "Mandó el link por WhatsApp",
       client_visit: "Abrieron el link de reservar",
+      client_prices: "Vieron los precios",
       cancel_reservation: "Canceló un turno",
       schedule_saved: "Cambió el horario",
       barber_added: "Agregó un trabajador",

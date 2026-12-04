@@ -113,6 +113,16 @@ export class PeluqueriaController {
     return this.peluqueriaService.recordVisit(slug);
   }
 
+  // Alguien abrio la pestaña "Precios" del link (04/12/2026, para Movimientos).
+  // Mismo freno que las visitas: una por celular/IP y local cada 30 min.
+  @HttpCode(HttpStatus.OK)
+  @Post("salons/:slug/prices-view")
+  async recordPricesView(@Req() req: Request, @Param("slug") slug: string) {
+    if (!/^[a-z0-9-]{1,40}$/.test(slug)) return { ok: true };
+    if (!shouldCountVisit(`${getClientIp(req)}|${slug}|prices`)) return { ok: true };
+    return this.peluqueriaService.recordVisit(slug, "client_prices");
+  }
+
   @Post("salons/:slug/reservations")
   createReservation(@Param("slug") slug: string, @Body() dto: CreatePeluqueriaReservationDto) {
     return this.peluqueriaService.createReservation(slug, dto);
