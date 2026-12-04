@@ -244,7 +244,7 @@ export class PeluqueriaService {
 
   // Alguien abrio el link de reservar de un local (sin login).
   // event: "client_visit" (abrio el link) o "client_prices" (miro los precios, 04/12/2026).
-  async recordVisit(slug: string, event: "client_visit" | "client_prices" = "client_visit"): Promise<{ ok: true }> {
+  async recordVisit(slug: string, event: "client_visit" | "client_prices" | "client_calendar" = "client_visit"): Promise<{ ok: true }> {
     const salon = await this.getSalonRow(slug);
     await this.logEvent(salon.id, null, event);
     return { ok: true };
@@ -396,7 +396,11 @@ export class PeluqueriaService {
     // El servidor valida el horario (no alcanza con lo que muestre la pantalla).
     const schedule = parseSchedule(salon.schedule_json);
     const now = montevideoNow();
-    const lastDay = schedule.maxDays && !byOwner ? addDays(now.date, schedule.maxDays - 1) : addDays(now.date, DAYS_AHEAD + 1);
+    // Clienta: hasta maxDays corridos contando hoy (Lalita: 60, 04/12/2026).
+    // Dueño: nunca menos que la clienta (antes quedaba en DAYS_AHEAD + 1).
+    const lastDay = schedule.maxDays && !byOwner
+      ? addDays(now.date, schedule.maxDays - 1)
+      : addDays(now.date, Math.max(DAYS_AHEAD + 1, (schedule.maxDays ?? 0) - 1));
     if (dto.date < now.date || dto.date > lastDay) {
       throw new BadRequestException("Esa fecha no está disponible para reservar.");
     }

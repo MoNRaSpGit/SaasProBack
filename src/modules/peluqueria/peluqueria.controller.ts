@@ -123,6 +123,15 @@ export class PeluqueriaController {
     return this.peluqueriaService.recordVisit(slug, "client_prices");
   }
 
+  // Abrio el calendario "Ver más fechas" (04/12/2026, para Movimientos). Mismo freno.
+  @HttpCode(HttpStatus.OK)
+  @Post("salons/:slug/calendar-view")
+  async recordCalendarView(@Req() req: Request, @Param("slug") slug: string) {
+    if (!/^[a-z0-9-]{1,40}$/.test(slug)) return { ok: true };
+    if (!shouldCountVisit(`${getClientIp(req)}|${slug}|calendar`)) return { ok: true };
+    return this.peluqueriaService.recordVisit(slug, "client_calendar");
+  }
+
   @Post("salons/:slug/reservations")
   createReservation(@Param("slug") slug: string, @Body() dto: CreatePeluqueriaReservationDto) {
     return this.peluqueriaService.createReservation(slug, dto);
