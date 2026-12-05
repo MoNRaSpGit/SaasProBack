@@ -1,10 +1,12 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { ResultSetHeader, RowDataPacket } from "mysql2";
+import { CloudinaryService } from "../../shared/cloudinary/cloudinary.service";
 import { DatabaseService } from "../../shared/database/database.service";
+import { parseImageDataUri } from "./qq-products.service";
 
-export type QqCategoryNode = { id: number; key: string; label: string; subcategories: Array<{ id: number; key: string; label: string }> };
+export type QqCategoryNode = { id: number; key: string; label: string; imageUrl: string | null; subcategories: Array<{ id: number; key: string; label: string }> };
 
-type CategoryRow = RowDataPacket & { id: number; parent_id: number | null; slug: string; label: string; position: number };
+type CategoryRow = RowDataPacket & { id: number; parent_id: number | null; slug: string; label: string; position: number; image_url?: string | null };
 
 // Lista de categorias de QQ (16/11/2026) que arrancaba fija en el frontend: se carga
 // una sola vez si la tabla esta vacia, asi lo que ya hay sigue igual.
@@ -34,14 +36,17 @@ export function slugify(label: string): string {
 export class QqCategoriesService {
   private seeded: Promise<void> | null = null;
 
-  constructor(private readonly databaseService: DatabaseService) {}
+  constructor(
+    private readonly databaseService: DatabaseService,
+    private readonly cloudinaryService: CloudinaryService
+  ) {}
 
   private ensureSeeded(): Promise<void> {
     if (!this.seeded) {
       this.seeded = (async () => {
         await this.databaseService.execute(`CREATE TABLE IF NOT EXISTS saas_qq_categories (
           id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, parent_id INT UNSIGNED NULL, slug VARCHAR(80) NOT NULL, label VARCHAR(120) NOT NULL,
-          position INT UNSIGNED NOT NULL DEFAULT 0, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          position INT UNSIGNED NOT NULL DEFAULT 0, image_url VARCHAR(500) NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
           UNIQUE KEY uq_qq_categories_parent_slug (parent_id, slug), KEY idx_qq_categories_parent (parent_id, position)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
         const count = await this.databaseService.query<(RowDataPacket & { total: number })[]>(`SELECT COUNT(*) AS total FROM saas_qq_categories`);
@@ -73,7 +78,7 @@ export class QqCategoriesService {
   async list(): Promise<{ items: QqCategoryNode[] }> {
     await this.ensureSeeded();
     const rows = await this.databaseService.query<CategoryRow[]>(
-      `SELECT id, parent_id, slug, label, position FROM saas_qq_categories ORDER BY position ASC, id ASC`
+      `SELECT id, parent_id, slug, label, position, image_url FROM saas_qq_categories ORDER BY position ASC, id ASC`
     );
     const parents = rows.filter((row) => row.parent_id === null);
     return {
@@ -81,6 +86,7 @@ export class QqCategoriesService {
         id: parent.id,
         key: parent.slug,
         label: parent.label,
+        imageUrl: parent.image_url ?? null,
         subcategories: rows.filter((row) => row.parent_id === parent.id).map((sub) => ({ id: sub.id, key: sub.slug, label: sub.label }))
       }))
     };
@@ -186,5 +192,27 @@ export class QqCategoriesService {
     }
     await this.databaseService.execute(`DELETE FROM saas_qq_categories WHERE id = ? OR parent_id = ?`, [id, id]);
     return { ok: true, label: row.label };
+  }
+
+  // Imagen propia de la categoria (04/12/2026): va a Cloudinary y en la base
+  // queda solo el link. Sin imagen, el catalogo muestra el icono de siempre.
+  async setImage(id: number, dataUri: string) {
+    const row = await this.getOrThrow(id);
+    const parsed = parseImageDataUri(dataUri);
+    if (!parsed || !parsed.mimeType.startsWith("image/")) throw new BadRequestException("La imagen no es válida.");
+    if (!this.cloudinaryService.isConfigured()) throw new BadRequestException("No se pueden subir imágenes en este momento.");
+    const upload = await this.cloudinaryService.uploadBuffer(parsed.buffer, "qq/categories", `category-${id}`);
+    const imageUrl = this.cloudinaryService.optimizedUrl(upload.url);
+    await this.databaseService.execute(`UPDATE saas_qq_categories SET image_url = ? WHERE id = ?`, [imageUrl, id]);
+    return { id, label: row.label, imageUrl };
+  }
+
+  async clearImage(id: number) {
+    const row = await this.getOrThrow(id);
+    await this.databaseService.execute(`UPDATE saas_qq_categories SET image_url = NULL WHERE id = ?`, [id]);
+    if (this.cloudinaryService.isConfigured()) {
+      await this.cloudinaryService.deleteByPublicId(`qq/categories/category-${id}`).catch(() => undefined);
+    }
+    return { id, label: row.label };
   }
 }

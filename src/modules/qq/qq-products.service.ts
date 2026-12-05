@@ -42,7 +42,7 @@ const PRODUCT_COLUMNS = `
 // data:<mime>;base64,<payload> -- lo que manda el frontend despues de
 // redimensionar/comprimir la imagen con canvas (ver
 // ProductFormModal#resizeImageFile). Mismo criterio que frontend-piloto.
-function parseImageDataUri(value: string): { mimeType: string; buffer: Buffer } | null {
+export function parseImageDataUri(value: string): { mimeType: string; buffer: Buffer } | null {
   const match = /^data:([^;]+);base64,(.+)$/s.exec(value.trim());
   if (!match) return null;
   return { mimeType: match[1], buffer: Buffer.from(match[2], "base64") };

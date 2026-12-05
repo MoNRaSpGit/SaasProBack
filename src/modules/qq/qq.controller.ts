@@ -370,6 +370,27 @@ export class QqController {
     return result;
   }
 
+  // Imagen de la categoria (04/12/2026): poner/cambiar y sacar (vuelve el icono).
+  @Put("categories/:id/image")
+  async setCategoryImage(
+    @Headers("authorization") authorization: string | undefined,
+    @Param("id", ParseIntPipe) id: number,
+    @Body() dto: UploadQqProductImageDto
+  ) {
+    const admin = await this.requireAdmin(authorization);
+    const result = await this.categoriesService.setImage(id, dto.dataUri);
+    await this.auditService.record({ action: "update", entityType: "category", entityId: id, entityLabel: result.label, actor: admin, details: { image: "nueva" } });
+    return result;
+  }
+
+  @Delete("categories/:id/image")
+  async clearCategoryImage(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number) {
+    const admin = await this.requireAdmin(authorization);
+    const result = await this.categoriesService.clearImage(id);
+    await this.auditService.record({ action: "update", entityType: "category", entityId: id, entityLabel: result.label, actor: admin, details: { image: "quitada" } });
+    return { ok: true };
+  }
+
   @Delete("categories/:id")
   async deleteCategory(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number) {
     const admin = await this.requireAdmin(authorization);
