@@ -18,7 +18,7 @@ export type MovimientosDetailItem = {
   time: string;
   label: string;
   detail: string;
-  kind?: "credito" | "referido" | "llegada" | "accion" | "mensaje";
+  kind?: "credito" | "pago" | "referido" | "llegada" | "accion" | "mensaje";
   // Mensaje de la web: WhatsApp que dejaron para responderles.
   phone?: string;
   // Web de Logic Lab: lo que hizo esa persona, en orden.
@@ -1046,7 +1046,10 @@ export class MovimientosService {
         return { time: formatMontevideoTime(row.when_raw), label: "Crédito", detail, kind: "credito" as const, t: row.when_raw };
       }
       const label = (actionLabels && actionLabels[row.action]) || String(row.action || "").toUpperCase();
-      return { time: formatMontevideoTime(row.when_raw), label, detail: String(buildDetail(row, this) || ""), t: row.when_raw };
+      // Pago de cuenta (06/12/2026, pedido explicito): se resalta en verde, como el
+      // credito en ambar ("Pedro pago $500 (queda $0)").
+      const kind = row.action === "payment" ? ("pago" as const) : undefined;
+      return { time: formatMontevideoTime(row.when_raw), label, detail: String(buildDetail(row, this) || ""), ...(kind ? { kind } : {}), t: row.when_raw };
     });
 
     // Boletas de credito sin fila de auditoria (por las dudas): igual se ven.
