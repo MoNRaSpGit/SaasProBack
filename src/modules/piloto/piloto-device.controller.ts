@@ -19,9 +19,9 @@ export class PilotoDeviceController {
   // Sirve para entrar y tambien de aviso periodico ("sigo aca").
   @Post("claim")
   @HttpCode(200)
-  claim(@Body() body: { device?: unknown; clientId?: unknown }) {
+  claim(@Body() body: { device?: unknown; clientId?: unknown; force?: unknown }) {
     const { device, clientId } = parseBody(body);
-    const result = this.service.claim(device, clientId);
+    const result = this.service.claim(device, clientId, Date.now(), body?.force === true);
     if (!result.ok) {
       throw new ConflictException({
         message: `Ya hay un ${DEVICE_LABEL[device]} abierto en otro equipo.`,

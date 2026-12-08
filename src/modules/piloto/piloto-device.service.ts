@@ -21,9 +21,11 @@ export class PilotoDeviceService {
   private readonly leases = new Map<PilotoDevice, Lease>();
 
   // true = el lugar es de este clientId (lo toma o lo renueva); false = lo tiene otro.
-  claim(device: PilotoDevice, clientId: string, now = Date.now()): { ok: true } | { ok: false; retryInSeconds: number } {
+  // force = "entrar igual" (pedido del usuario, con confirmacion en pantalla): le saca
+  // el lugar al otro equipo, que lo nota en su proximo aviso (<= 30 s) y vuelve al selector.
+  claim(device: PilotoDevice, clientId: string, now = Date.now(), force = false): { ok: true } | { ok: false; retryInSeconds: number } {
     const current = this.leases.get(device);
-    if (current && current.expiresAt > now && current.clientId !== clientId) {
+    if (!force && current && current.expiresAt > now && current.clientId !== clientId) {
       return { ok: false, retryInSeconds: Math.max(1, Math.ceil((current.expiresAt - now) / 1000)) };
     }
     this.leases.set(device, { clientId, expiresAt: now + LEASE_MS });
