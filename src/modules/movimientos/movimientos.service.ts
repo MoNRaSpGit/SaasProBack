@@ -185,7 +185,9 @@ const SQL_AUDIT_TABLES: Record<
       update: "Edición",
       sale: "Venta",
       payment: "Pago de cuenta",
-      delete: "Borrado"
+      delete: "Borrado",
+      // "Mis ventas" (09/12/2026): la duena apreto "Entrar" en su pantalla de solo lectura.
+      vista_entro: "Entró a Mis ventas"
     },
     buildDetail: (row, service) =>
       row.entity_label || service.summarizeJsonDetails(row.details) || `${row.entity_type || ""} #${row.entity_id ?? ""}`
@@ -1048,7 +1050,7 @@ export class MovimientosService {
       const label = (actionLabels && actionLabels[row.action]) || String(row.action || "").toUpperCase();
       // Pago de cuenta (06/12/2026, pedido explicito): se resalta en verde, como el
       // credito en ambar ("Pedro pago $500 (queda $0)").
-      const kind = row.action === "payment" ? ("pago" as const) : undefined;
+      const kind = row.action === "payment" ? ("pago" as const) : row.action === "vista_entro" ? ("llegada" as const) : undefined;
       return { time: formatMontevideoTime(row.when_raw), label, detail: String(buildDetail(row, this) || ""), ...(kind ? { kind } : {}), t: row.when_raw };
     });
 

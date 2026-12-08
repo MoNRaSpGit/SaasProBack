@@ -23,6 +23,7 @@ import { LogiclabModule } from "./modules/logiclab/logiclab.module";
 import { MovimientosModule } from "./modules/movimientos/movimientos.module";
 import { OriolModule } from "./modules/oriol/oriol.module";
 import { PeluqueriaModule } from "./modules/peluqueria/peluqueria.module";
+import { PilotoVistaModule } from "./modules/piloto-vista/piloto-vista.module";
 import { PilotoModule } from "./modules/piloto/piloto.module";
 import { GabyModule } from "./modules/gaby/gaby.module";
 import { SantiModule } from "./modules/santi/santi.module";
@@ -76,6 +77,7 @@ import { RequestLoggingMiddleware } from "./shared/http/request-logging.middlewa
     ConstruccionModule,
     DistribuidoraModule,
     MovimientosModule,
+    PilotoVistaModule,
     LogiclabModule,
     PlanillaModule,
     TamboModule,
