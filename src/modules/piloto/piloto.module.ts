@@ -1,6 +1,8 @@
 import { Module } from "@nestjs/common";
 import { CloudinaryModule } from "../../shared/cloudinary/cloudinary.module";
 import { DatabaseModule } from "../../shared/database/database.module";
+import { PilotoDeviceController } from "./piloto-device.controller";
+import { PilotoDeviceService } from "./piloto-device.service";
 import { PilotoAuditService } from "./piloto-audit.service";
 import { PilotoClientsService } from "./piloto-clients.service";
 import { PilotoFondoService } from "./piloto-fondo.service";
@@ -12,7 +14,7 @@ import { PilotoTicketsService } from "./piloto-tickets.service";
 
 @Module({
   imports: [DatabaseModule, CloudinaryModule],
-  controllers: [PilotoController],
-  providers: [PilotoService, PilotoAuditService, PilotoPrintingService, PilotoPriceEntriesService, PilotoClientsService, PilotoTicketsService, PilotoFondoService]
+  controllers: [PilotoController, PilotoDeviceController],
+  providers: [PilotoService, PilotoAuditService, PilotoPrintingService, PilotoPriceEntriesService, PilotoClientsService, PilotoTicketsService, PilotoFondoService, PilotoDeviceService]
 })
 export class PilotoModule {}
