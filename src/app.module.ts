@@ -20,6 +20,7 @@ import { GymBookingModule } from "./modules/gym-booking/gym-booking.module";
 import { JokerModule } from "./modules/joker/joker.module";
 import { JuezModule } from "./modules/juez/juez.module";
 import { LogiclabModule } from "./modules/logiclab/logiclab.module";
+import { MenuModule } from "./modules/menu/menu.module";
 import { MovimientosModule } from "./modules/movimientos/movimientos.module";
 import { OriolModule } from "./modules/oriol/oriol.module";
 import { PeluqueriaModule } from "./modules/peluqueria/peluqueria.module";
@@ -79,6 +80,7 @@ import { RequestLoggingMiddleware } from "./shared/http/request-logging.middlewa
     MovimientosModule,
     PilotoVistaModule,
     LogiclabModule,
+    MenuModule,
     PlanillaModule,
     TamboModule,
     GpsModule,

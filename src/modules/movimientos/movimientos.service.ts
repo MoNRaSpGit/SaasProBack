@@ -343,6 +343,7 @@ export class MovimientosService {
       { key: "piloto", label: "Piloto" },
       { key: "gaby", label: "Gaby" },
       { key: "eme", label: "Eme" },
+      { key: "menu", label: "Menú (pedidos por link)" },
       { key: "agro", label: "Agro" },
       { key: "distribuidora", label: "Distribuidora" },
       { key: "qq", label: "QQ" },
@@ -382,6 +383,7 @@ export class MovimientosService {
   // Tiendas: visitas del dia (y en QQ lo que llega desde Logic Lab).
   private async summaryExtras(key: string, dayLabel?: string): Promise<Partial<MovimientosAppSummary>> {
     if (key === "logiclab") return this.logiclabNumbers(dayLabel);
+    if (key === "menu") return this.menuNumbers(dayLabel);
     if (key !== "qq" && key !== "ropa") return {};
     const [visitStats, referrals] = await Promise.all([
       this.countVisits(key === "qq" ? "saas_qq_audit_log" : "saas_ropa_audit_log", dayLabel),
@@ -427,6 +429,7 @@ export class MovimientosService {
     // El tercer dato filtra lo que no cuenta (mismo criterio que el detalle).
     const sources: Record<string, Array<[string, string, string?]>> = {
       eme: [["saas_eme_orders", "created_at"]],
+      menu: [["saas_menu_events", "occurred_at"]],
       camiones: [
         ["saas_camiones_trips", "created_at"],
         ["saas_camiones_trips", "driver_done_at"],
@@ -679,6 +682,8 @@ export class MovimientosService {
         return this.detailReservas(dayLabel, client);
       case "eme":
         return this.detailEme(dayLabel);
+      case "menu":
+        return this.detailMenu(dayLabel);
       case "piloto":
         return this.detailPiloto(dayLabel);
       case "gaby":
@@ -889,6 +894,97 @@ export class MovimientosService {
 
   // Eme (27/11/2026, pedido explicito: "cuando haga una venta, no cada pestaña
   // que abre"): cada pedido AGENDADO es una venta, aunque despues se anule.
+  // ---------------- Menu publico de la pizzeria (09/12/2026, pedido explicito:
+  // "apretaron WhatsApp 2 veces, entraron 3 personas"). Una fila por persona con su
+  // paso a paso. Los dispositivos NUESTROS (visitor_id "yo-...") se ven en la lista
+  // con "[Nosotros]" pero NO suman en los numeros. Si la tabla todavia no existe,
+  // cuenta 0 y no rompe el resumen. ----
+  private async loadMenu(dayLabel?: string) {
+    const { start, end } = dayRangeUtc(dayLabel);
+    return this.databaseService
+      .query<(RowDataPacket & { when_raw: string; event: string; detail: string | null; visitor_id: string })[]>(
+        `SELECT DATE_FORMAT(occurred_at, '%Y-%m-%dT%H:%i:%s') AS when_raw, event, detail, visitor_id
+         FROM saas_menu_events WHERE occurred_at >= ? AND occurred_at < ?
+         ORDER BY occurred_at ASC, id ASC`,
+        [start, end]
+      )
+      .catch(() => []);
+  }
+
+  private async menuNumbers(dayLabel?: string) {
+    const rows = (await this.loadMenu(dayLabel)).filter((row) => !row.visitor_id.startsWith("yo-"));
+    const count = (event: string) => rows.filter((row) => row.event === event).length;
+    const stats: MovimientosStat[] = [
+      { label: "personas", value: new Set(rows.map((row) => row.visitor_id)).size },
+      { label: "agregados", value: count("agregar") },
+      { label: "carritos", value: count("carrito") },
+      { label: "WhatsApp", value: count("whatsapp") }
+    ];
+    return { stats };
+  }
+
+  private menuStep(row: { event: string; detail: string | null }): { text: string; strong?: boolean } {
+    const detail = row.detail ?? "";
+    switch (row.event) {
+      case "entrada":
+        return { text: "Entró al menú" };
+      case "categoria":
+        return { text: detail ? `Miró ${detail}` : "Miró una categoría" };
+      case "agregar":
+        return { text: detail ? `Agregó ${detail}` : "Agregó un producto" };
+      case "carrito":
+        return { text: detail ? `Abrió su pedido (${detail})` : "Abrió su pedido" };
+      case "whatsapp":
+        return { text: detail ? `Mandó el pedido a WhatsApp (${detail})` : "Mandó el pedido a WhatsApp", strong: true };
+      default:
+        return { text: row.event };
+    }
+  }
+
+  private async detailMenu(dayLabel?: string): Promise<MovimientosDetailItem[]> {
+    const rows = await this.loadMenu(dayLabel);
+    if (!rows.length) return [];
+    const visitors = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const list = visitors.get(row.visitor_id) ?? [];
+      list.push(row);
+      visitors.set(row.visitor_id, list);
+    }
+    const clock = (utc: string) =>
+      new Date(`${utc}Z`).toLocaleTimeString("es-UY", { timeZone: "America/Montevideo", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+
+    const people = [...visitors.entries()].map(([visitorId, events], index) => {
+      const mine = visitorId.startsWith("yo-");
+      const added = events.filter((event) => event.event === "agregar");
+      const sent = events.filter((event) => event.event === "whatsapp");
+      const first = events[0];
+      const seconds = Math.round((Date.parse(`${events[events.length - 1].when_raw}Z`) - Date.parse(`${first.when_raw}Z`)) / 1000);
+      const stayed = seconds >= 60 ? `${Math.floor(seconds / 60)} min ${seconds % 60} s` : `${seconds} s`;
+      const label = sent.length ? "📲 Mandó el pedido a WhatsApp" : added.length ? "Armó un pedido" : "Entró al menú";
+      const detail = [
+        `Persona ${index + 1}`,
+        mine ? "[Nosotros]" : "",
+        added.length ? `${added.length} ${added.length === 1 ? "producto agregado" : "productos agregados"}` : "",
+        sent.length ? sent[sent.length - 1].detail ?? "" : "",
+        seconds > 0 ? stayed : ""
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const kind: MovimientosDetailItem["kind"] = sent.length ? "referido" : added.length ? "accion" : undefined;
+      return {
+        time: formatMontevideoTime(first.when_raw),
+        label,
+        detail,
+        key: visitorId,
+        ...(kind ? { kind } : {}),
+        // Solo los que hicieron algo se pueden abrir.
+        ...(added.length || sent.length || events.length > 2 ? { steps: events.map((event) => ({ time: clock(event.when_raw), ...this.menuStep(event) })) } : {})
+      };
+    });
+    // Lo mas nuevo arriba.
+    return people.reverse();
+  }
+
   private async detailEme(dayLabel?: string): Promise<MovimientosDetailItem[]> {
     const { start, end } = dayRangeUtc(dayLabel);
     const rows = await this.databaseService.query<
