@@ -300,10 +300,23 @@ export class EmeService {
     return this.fresh(ws);
   }
 
-  async createOrder(ws: number, dto: CreateEmeOrderDto): Promise<EmeStateResponse & { orderNumber: number }> {
+  async createOrder(ws: number, dto: CreateEmeOrderDto): Promise<EmeStateResponse & { orderNumber: number; orderId: string }> {
     this.checkDiscount(dto.lines);
-    const orderNumber = await this.databaseService.withTransaction(async (connection) => {
-      const [numberRows] = await connection.query<(RowDataPacket & { next: number })[]>(`SELECT COALESCE(MAX(number), 0) + 1 AS next FROM saas_eme_orders WHERE workspace_id = ? FOR UPDATE`, [ws]);
+    // 09/12/2026: el numero de pedido arranca en 1 con cada caja (al cerrar la caja, sola a la
+    // hora del corte o a mano, empieza de nuevo). La caja abierta se bloquea mientras se calcula
+    // el numero, asi dos pedidos a la vez nunca reciben el mismo.
+    await this.ensureRegister(ws);
+    const created = await this.databaseService.withTransaction(async (connection) => {
+      const [sessionRows] = await connection.query<(RowDataPacket & { id: number })[]>(
+        `SELECT id FROM saas_eme_register_sessions WHERE closed_at IS NULL AND workspace_id = ? ORDER BY id DESC LIMIT 1 FOR UPDATE`,
+        [ws]
+      );
+      if (!sessionRows[0]) throw new BadRequestException("No hay caja abierta.");
+      const sessionId = Number(sessionRows[0].id);
+      const [numberRows] = await connection.query<(RowDataPacket & { next: number })[]>(
+        `SELECT COALESCE(MAX(number), 0) + 1 AS next FROM saas_eme_orders WHERE workspace_id = ? AND created_at >= (SELECT opened_at FROM saas_eme_register_sessions WHERE id = ?)`,
+        [ws, sessionId]
+      );
       const number = Number(numberRows[0].next);
       const total = dto.lines.reduce((sum, line) => sum + line.price * line.qty, 0);
 
@@ -329,8 +342,9 @@ export class EmeService {
         if (!clientId) throw new BadRequestException("Para cuenta corriente elegí o escribí el nombre del cliente.");
       }
 
-      // "nueva" (id 2) conserva los ids de siempre (o<n>); los otros espacios llevan sufijo para no chocar.
-      const id = ws === 2 ? `o${number}` : `o${number}w${ws}`;
+      // El id lleva la caja (s<caja>) porque el numero se repite de una caja a otra; los pedidos
+      // anteriores a este cambio conservan su id de siempre (o<n>). Los otros espacios llevan sufijo de espacio.
+      const id = ws === 2 ? `o${number}s${sessionId}` : `o${number}s${sessionId}w${ws}`;
       await connection.query(
         `INSERT INTO saas_eme_orders (id, number, channel, kind, status, table_no, note, client_name, phone, address, payment, client_id, total, cost, created_at, workspace_id)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), ?)`,
@@ -356,9 +370,9 @@ export class EmeService {
       await this.insertLines(connection, id, dto.lines);
       await this.syncOrderStock(connection, ws, id);
       await this.bump(ws, connection);
-      return number;
+      return { number, id };
     });
-    return { ...(await this.fresh(ws)), orderNumber };
+    return { ...(await this.fresh(ws)), orderNumber: created.number, orderId: created.id };
   }
 
   async patchOrder(ws: number, id: string, dto: PatchEmeOrderDto): Promise<EmeStateResponse> {
