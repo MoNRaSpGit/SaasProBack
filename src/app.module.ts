@@ -13,6 +13,7 @@ import { DeliveryModule } from "./modules/delivery/delivery.module";
 import { DgiModule } from "./modules/dgi/dgi.module";
 import { DistribuidoraModule } from "./modules/distribuidora/distribuidora.module";
 import { EjemploModule } from "./modules/ejemplo/ejemplo.module";
+import { CrujiModule } from "./modules/cruji/cruji.module";
 import { EmeModule } from "./modules/eme/eme.module";
 import { GpsModule } from "./modules/gps/gps.module";
 import { GymModule } from "./modules/gym/gym.module";
@@ -61,6 +62,7 @@ import { RequestLoggingMiddleware } from "./shared/http/request-logging.middlewa
     DgiModule,
     EjemploModule,
     EmeModule,
+    CrujiModule,
     AgroModule,
     ScrumModule,
     GymModule,
