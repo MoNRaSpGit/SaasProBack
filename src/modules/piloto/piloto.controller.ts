@@ -6,6 +6,7 @@ import { CreatePilotoAccountPaymentDto, CreatePilotoCreditSaleDto } from "./dto/
 import { CreatePilotoPriceEntryDto } from "./dto/create-piloto-price-entry.dto";
 import { CreatePilotoProductDto } from "./dto/create-piloto-product.dto";
 import { CreatePilotoSaleDto } from "./dto/create-piloto-sale.dto";
+import { SetPilotoFruitPriceDto } from "./dto/set-piloto-fruit-price.dto";
 import { SetPilotoFondoCartDto, SyncPilotoFondoDraftDto, TakePilotoFondoDto } from "./dto/set-piloto-fondo-cart.dto";
 import { SetPilotoProductImageDto } from "./dto/set-piloto-product-image.dto";
 import { SignQzRequestDto } from "./dto/sign-qz-request.dto";
@@ -14,6 +15,7 @@ import { UpdatePilotoProductDto } from "./dto/update-piloto-product.dto";
 import { diffFields, PilotoAuditService } from "./piloto-audit.service";
 import { PilotoClientsService } from "./piloto-clients.service";
 import { PilotoFondoService } from "./piloto-fondo.service";
+import { PilotoFruitPricesService } from "./piloto-fruit-prices.service";
 import { PilotoPriceEntriesService } from "./piloto-price-entries.service";
 import { PilotoPrintingService } from "./piloto-printing.service";
 import { PilotoService } from "./piloto.service";
@@ -30,8 +32,28 @@ export class PilotoController {
     private readonly priceEntriesService: PilotoPriceEntriesService,
     private readonly clientsService: PilotoClientsService,
     private readonly ticketsService: PilotoTicketsService,
-    private readonly fondoService: PilotoFondoService
+    private readonly fondoService: PilotoFondoService,
+    private readonly fruitPricesService: PilotoFruitPricesService
   ) {}
+
+  // Lista de precios de Frutas y verduras (10/12/2026).
+  @Get("fruit-prices")
+  listFruitPrices() {
+    return this.fruitPricesService.list();
+  }
+
+  @Put("fruit-prices")
+  async setFruitPrice(@Body() dto: SetPilotoFruitPriceDto) {
+    const result = await this.fruitPricesService.set(dto.name, dto.price);
+    await this.auditService.record({
+      action: "update",
+      entityType: "fruit_price",
+      entityId: result.item.name,
+      entityLabel: result.item.name,
+      details: { price: { from: result.previousPrice, to: result.item.price } }
+    });
+    return { item: result.item };
+  }
 
   @Get("products")
   listProducts(@Query("search") search?: string, @Query("ids") ids?: string) {

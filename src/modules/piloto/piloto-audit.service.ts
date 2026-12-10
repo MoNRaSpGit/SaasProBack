@@ -3,7 +3,7 @@ import { DatabaseService } from "../../shared/database/database.service";
 
 export type PilotoAuditAction = "create" | "update" | "sale" | "payment" | "delete";
 
-export type PilotoAuditEntityType = "product" | "sale" | "client" | "account";
+export type PilotoAuditEntityType = "product" | "sale" | "client" | "account" | "fruit_price";
 
 export type PilotoAuditEvent = {
   action: PilotoAuditAction;
