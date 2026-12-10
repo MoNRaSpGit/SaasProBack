@@ -14,7 +14,7 @@ export type CrujiUser = { id: number; username: string; role: "admin" | "cliente
 
 // Clave sin distinguir mayusculas ni espacios (pedido del cliente, 10/12/2026): "Cruji 54321" = "cruji54321".
 // El seed (scripts/seed-cruji.js) guarda el hash de la clave ya normalizada igual.
-export const normalizePassword = (value: string) => value.replace(/s+/g, "").toLowerCase();
+export const normalizePassword = (value: string) => value.replace(/\s+/g, "").toLowerCase();
 
 const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
