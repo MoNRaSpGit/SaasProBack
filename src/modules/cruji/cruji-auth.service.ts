@@ -12,6 +12,10 @@ const SESSION_TTL_DAYS = 60;
 
 export type CrujiUser = { id: number; username: string; role: "admin" | "cliente"; displayName: string };
 
+// Clave sin distinguir mayusculas ni espacios (pedido del cliente, 10/12/2026): "Cruji 54321" = "cruji54321".
+// El seed (scripts/seed-cruji.js) guarda el hash de la clave ya normalizada igual.
+export const normalizePassword = (value: string) => value.replace(/s+/g, "").toLowerCase();
+
 const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
 @Injectable()
@@ -24,7 +28,7 @@ export class CrujiAuthService {
       [username.trim().toLowerCase()]
     );
     const row = rows[0];
-    if (!row || !(await compare(password, row.password_hash))) throw new UnauthorizedException("Usuario o contraseña incorrectos.");
+    if (!row || !(await compare(normalizePassword(password), row.password_hash))) throw new UnauthorizedException("Usuario o contraseña incorrectos.");
     const token = randomBytes(32).toString("hex");
     await this.databaseService.execute(
       `INSERT INTO saas_cruji_sessions (token_hash, user_id, expires_at) VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL ${SESSION_TTL_DAYS} DAY))`,

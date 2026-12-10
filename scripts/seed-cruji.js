@@ -52,7 +52,8 @@ async function main() {
   let printed = null;
   if (!user || reset) {
     const password = process.env.CRUJI_PASSWORD || newPassword();
-    const hash = await bcrypt.hash(password, 10);
+    // La clave se guarda normalizada (sin espacios ni mayusculas): ver normalizePassword en cruji-auth.service.ts.
+    const hash = await bcrypt.hash(password.replace(/s+/g, "").toLowerCase(), 10);
     if (!user) {
       await connection.query("INSERT INTO saas_cruji_users (username, password_hash, role, display_name) VALUES ('cruji', ?, 'cliente', 'Cruji')", [hash]);
     } else {
