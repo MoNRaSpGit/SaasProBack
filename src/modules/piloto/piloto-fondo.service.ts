@@ -6,6 +6,7 @@ import { PilotoFondoItemDto } from "./dto/set-piloto-fondo-cart.dto";
 type FondoRow = RowDataPacket & {
   id: number;
   items: string | PilotoFondoItemDto[];
+  customer_name: string | null;
   sent_at: string | null;
   claimed: number;
   delivered_items: string | PilotoFondoItemDto[] | null;
@@ -14,7 +15,7 @@ type FondoRow = RowDataPacket & {
 
 // Un pedido enviado desde la tablet. number = Pedido 1, 2, 3... en orden de
 // llegada (vuelve a 1 cuando el mostrador se lleva todos).
-export type PilotoFondoOrder = { id: number; number: number; items: PilotoFondoItemDto[]; sentAt: string | null };
+export type PilotoFondoOrder = { id: number; number: number; name: string | null; items: PilotoFondoItemDto[]; sentAt: string | null };
 
 // orders: pedidos enviados, en orden, esperando en el mostrador.
 // draftItems: lo que la tablet esta pasando ahora (todavia sin enviar). Un
@@ -50,13 +51,13 @@ export class PilotoFondoService {
 
   async getState(): Promise<PilotoFondoState> {
     const rows = await this.databaseService.query<FondoRow[]>(
-      `SELECT id, items, DATE_FORMAT(sent_at, '%Y-%m-%dT%H:%i:%s') AS sent_at, claimed
+      `SELECT id, items, customer_name, DATE_FORMAT(sent_at, '%Y-%m-%dT%H:%i:%s') AS sent_at, claimed
        FROM saas_piloto_fondo_cart ORDER BY id`
     );
     const draft = rows.find((r) => r.id === DRAFT_ID);
     const orders = rows
       .filter((r) => r.id > DRAFT_ID)
-      .map((r) => ({ id: r.id, number: r.id - DRAFT_ID, items: parseItems(r.items), sentAt: r.sent_at }))
+      .map((r) => ({ id: r.id, number: r.id - DRAFT_ID, name: r.customer_name, items: parseItems(r.items), sentAt: r.sent_at }))
       .filter((o) => o.items.length > 0);
     return {
       orders,
@@ -85,7 +86,8 @@ export class PilotoFondoService {
 
   // "Enviar al mostrador": el borrador pasa a ser un pedido nuevo al final de
   // la fila y la tablet queda vacia.
-  async sendOrder(items: PilotoFondoItemDto[]): Promise<PilotoFondoState> {
+  async sendOrder(items: PilotoFondoItemDto[], customerName?: string | null): Promise<PilotoFondoState> {
+    const name = customerName?.trim().slice(0, 60) || null;
     await this.databaseService.withTransaction(async (connection) => {
       await connection.query(
         `INSERT INTO saas_piloto_fondo_cart (id, items, sent_at, updated_at) VALUES (1, JSON_ARRAY(), NULL, NOW())
@@ -97,9 +99,10 @@ export class PilotoFondoService {
       await connection.query("DELETE FROM saas_piloto_fondo_cart WHERE id > 1 AND JSON_LENGTH(items) = 0");
       const [maxRows] = await connection.query<FondoRow[]>("SELECT COALESCE(MAX(id), 1) AS id FROM saas_piloto_fondo_cart WHERE id > 1");
       const nextId = Number(maxRows[0].id) + 1;
-      await connection.query("INSERT INTO saas_piloto_fondo_cart (id, items, sent_at, updated_at) VALUES (?, ?, NOW(), NOW())", [
+      await connection.query("INSERT INTO saas_piloto_fondo_cart (id, items, customer_name, sent_at, updated_at) VALUES (?, ?, ?, NOW(), NOW())", [
         nextId,
-        JSON.stringify(items)
+        JSON.stringify(items),
+        name
       ]);
       await connection.query(
         "UPDATE saas_piloto_fondo_cart SET items = JSON_ARRAY(), sent_at = NULL, claimed = 0, delivered_items = NULL, closing = 0, updated_at = NOW() WHERE id = 1"

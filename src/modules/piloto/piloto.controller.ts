@@ -323,7 +323,7 @@ export class PilotoController {
 
   @Put("fondo")
   setFondoCart(@Body() dto: SetPilotoFondoCartDto) {
-    return dto.sent ? this.fondoService.sendOrder(dto.items) : this.fondoService.saveDraft(dto.items);
+    return dto.sent ? this.fondoService.sendOrder(dto.items, dto.customerName) : this.fondoService.saveDraft(dto.items);
   }
 
   @Post("fondo/take")

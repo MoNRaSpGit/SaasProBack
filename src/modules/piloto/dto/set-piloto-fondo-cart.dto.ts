@@ -41,6 +41,12 @@ export class SetPilotoFondoCartDto {
   @IsOptional()
   @IsBoolean()
   sent?: boolean;
+
+  // Nombre opcional del pedido al enviar (10/12/2026).
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  customerName?: string | null;
 }
 
 // Tomar un pedido del fondo. Sin orderId = lo que la tablet esta pasando.
