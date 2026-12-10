@@ -37,8 +37,10 @@ const PAYMENTS = ["efectivo", "efectivo", "efectivo", "tarjeta", "tarjeta", "tra
   if (!process.argv.includes("--clean")) {
     const [products] = await c.query("SELECT id, name, price, cost FROM saas_cruji_products WHERE workspace_id = ? ORDER BY name", [ws]);
     if (!products.length) throw new Error("No hay combos.");
-    const todayUtc = new Date();
-    const today = new Date(Date.UTC(todayUtc.getUTCFullYear(), todayUtc.getUTCMonth(), todayUtc.getUTCDate()));
+    // Nunca desde el dia en que se abrio la caja actual (si no, se mezclan con los pedidos reales de hoy).
+    const [[session]] = await c.query("SELECT opened_at FROM saas_cruji_register_sessions WHERE workspace_id = ? AND closed_at IS NULL ORDER BY id DESC LIMIT 1", [ws]);
+    const opened = session ? new Date(session.opened_at) : new Date();
+    const today = new Date(Date.UTC(opened.getUTCFullYear(), opened.getUTCMonth(), opened.getUTCDate()));
     let count = 0;
     for (const { y, m, base, weeks } of MONTHS) {
       const days = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
