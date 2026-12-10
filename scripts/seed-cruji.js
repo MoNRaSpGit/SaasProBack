@@ -4,6 +4,7 @@
 //   node scripts/seed-cruji.js                 -> crea el usuario "cruji" con una clave al azar (se imprime UNA vez)
 //   CRUJI_PASSWORD=xxxx node scripts/seed-cruji.js   -> usa esa clave
 //   node scripts/seed-cruji.js --reset-password      -> pone una clave nueva al usuario existente
+//   node scripts/seed-cruji.js --update-ingredients  -> actualiza solo las opciones/ingredientes de los productos de MENU (por nombre)
 //   node scripts/seed-cruji.js --replace-menu        -> borra los productos del espacio y carga los de MENU (solo mientras no haya pedidos)
 const fs = require("fs");
 const { randomBytes } = require("node:crypto");
@@ -28,15 +29,17 @@ function newPassword() {
 // [categoria, [[nombre, precio, costo, [ingredientes]], ...]]
 // 10/12/2026: Cruji vende COMBOS (Combo 1 al 8), cada uno con su precio (entre 400 y 600, a afinar).
 const MENU = [
+  // Cada combo lleva piezas de pollo y UNA opcion a elegir al tomar el pedido ("A / B"): salen en la comanda.
+  // Opciones de ejemplo (11/12/2026) hasta que el cliente pase los combos reales.
   ["Combos", [
-    ["Combo 1", 400, 180, []],
-    ["Combo 2", 430, 195, []],
-    ["Combo 3", 460, 210, []],
-    ["Combo 4", 490, 225, []],
-    ["Combo 5", 520, 240, []],
-    ["Combo 6", 550, 255, []],
-    ["Combo 7", 580, 270, []],
-    ["Combo 8", 600, 285, []]
+    ["Combo 1", 400, 180, ["2 piezas de pollo", "Papas / Arroz con cebolla"]],
+    ["Combo 2", 430, 195, ["2 piezas de pollo", "Papas / Ensalada"]],
+    ["Combo 3", 460, 210, ["3 piezas de pollo", "Arroz con cebolla / Ensalada"]],
+    ["Combo 4", 490, 225, ["3 piezas de pollo", "Papas / Arroz con cebolla"]],
+    ["Combo 5", 520, 240, ["4 piezas de pollo", "Papas / Ensalada"]],
+    ["Combo 6", 550, 255, ["4 piezas de pollo", "Arroz con cebolla / Ensalada"]],
+    ["Combo 7", 580, 270, ["6 piezas de pollo", "Papas / Arroz con cebolla"]],
+    ["Combo 8", 600, 285, ["8 piezas de pollo", "Papas / Ensalada"]]
   ]]
 ];
 // Clientes de prueba para la cuenta corriente.
@@ -75,6 +78,20 @@ async function main() {
     await connection.query("DELETE FROM saas_cruji_product_ingredients WHERE product_id IN (SELECT id FROM saas_cruji_products WHERE workspace_id = ?)", [ws]);
     await connection.query("DELETE FROM saas_cruji_products WHERE workspace_id = ?", [ws]);
     await connection.query("DELETE FROM saas_cruji_categories WHERE workspace_id = ?", [ws]);
+  }
+
+  // Solo actualiza los ingredientes/opciones de los productos de MENU que ya existen (por nombre). No toca pedidos ni precios.
+  if (process.argv.includes("--update-ingredients")) {
+    for (const [, items] of MENU) {
+      for (const [name, , , ingredients] of items) {
+        const [found] = await connection.query("SELECT id FROM saas_cruji_products WHERE workspace_id = ? AND name = ?", [ws, name]);
+        if (!found[0]) continue;
+        await connection.query("DELETE FROM saas_cruji_product_ingredients WHERE product_id = ?", [found[0].id]);
+        for (const [index, ingredient] of ingredients.entries()) {
+          await connection.query("INSERT INTO saas_cruji_product_ingredients (product_id, position, name) VALUES (?, ?, ?)", [found[0].id, index, ingredient]);
+        }
+      }
+    }
   }
 
   const [[{ n: clientsCount }]] = await connection.query("SELECT COUNT(*) n FROM saas_cruji_clients WHERE workspace_id = ?", [ws]);
