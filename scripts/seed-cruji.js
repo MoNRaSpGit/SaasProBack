@@ -32,14 +32,14 @@ const MENU = [
   // Cada combo lleva piezas de pollo y UNA opcion a elegir al tomar el pedido ("A / B"): salen en la comanda.
   // Opciones de ejemplo (11/12/2026) hasta que el cliente pase los combos reales.
   ["Combos", [
-    ["Combo 1", 400, 180, ["2 piezas de pollo", "Papas / Arroz con cebolla"]],
-    ["Combo 2", 430, 195, ["2 piezas de pollo", "Papas / Ensalada"]],
-    ["Combo 3", 460, 210, ["3 piezas de pollo", "Arroz con cebolla / Ensalada"]],
-    ["Combo 4", 490, 225, ["3 piezas de pollo", "Papas / Arroz con cebolla"]],
-    ["Combo 5", 520, 240, ["4 piezas de pollo", "Papas / Ensalada"]],
-    ["Combo 6", 550, 255, ["4 piezas de pollo", "Arroz con cebolla / Ensalada"]],
-    ["Combo 7", 580, 270, ["6 piezas de pollo", "Papas / Arroz con cebolla"]],
-    ["Combo 8", 600, 285, ["8 piezas de pollo", "Papas / Ensalada"]]
+    ["Combo 1", 400, 180, ["Aros de cebolla / Papas"]],
+    ["Combo 2", 430, 195, ["Aros de cebolla / Papas"]],
+    ["Combo 3", 460, 210, ["Aros de cebolla / Papas"]],
+    ["Combo 4", 490, 225, ["Aros de cebolla / Papas"]],
+    ["Combo 5", 520, 240, ["Aros de cebolla / Papas"]],
+    ["Combo 6", 550, 255, ["Aros de cebolla / Papas"]],
+    ["Combo 7", 580, 270, ["Aros de cebolla / Papas"]],
+    ["Combo 8", 600, 285, ["Aros de cebolla / Papas"]]
   ]]
 ];
 // Clientes de prueba para la cuenta corriente.
