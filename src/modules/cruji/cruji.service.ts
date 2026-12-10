@@ -10,7 +10,7 @@ import { TrackCrujiActivityDto } from "./dto/track-cruji-activity.dto";
 // (saas_cruji_meta) y los dispositivos preguntan "cambio algo desde la version N?".
 // El estado que ve la app es acotado: pedidos de los ultimos meses (no todo el
 // historial), clientes con su saldo calculado, productos y repartidores.
-const ORDER_WINDOW = "DATE_SUB(DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-01'), INTERVAL 1 MONTH)"; // desde el 1ro del mes pasado
+const ORDER_WINDOW = "DATE_SUB(DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-01'), INTERVAL 5 MONTH)"; // desde el 1ro de hace 5 meses (11/12/2026: el grafico de Mes muestra 6 meses)
 
 const iso = (column: string) => `DATE_FORMAT(${column}, '%Y-%m-%dT%H:%i:%sZ')`;
 
