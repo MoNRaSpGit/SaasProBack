@@ -193,7 +193,7 @@ export class NoticesService {
   async getFor(appKey: NoticeAppKey, username: string): Promise<AppNotice> {
     await this.ensureTable();
     const rows = await this.databaseService.query<(RowDataPacket & { kind: NoticeKind | null; due: string | null })[]>(
-      `SELECT n.kind, DATE_FORMAT(c.next_payment_at, %Y-%m-%d) AS due
+      `SELECT n.kind, DATE_FORMAT(c.next_payment_at, '%Y-%m-%d') AS due
        FROM saas_service_notices n
        LEFT JOIN saas_scrum_clients c ON c.id = n.scrum_client_id
        WHERE n.app_key = ? AND n.app_username = ? AND n.active = 1
