@@ -1,9 +1,9 @@
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, HttpException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
 import { ResultSetHeader, RowDataPacket } from "mysql2";
 import type { PoolConnection } from "mysql2/promise";
 import { randomBytes } from "node:crypto";
 import { DatabaseService } from "../../shared/database/database.service";
-import { AddCrujiCategoryDto, CreateCrujiClientDto, CreateCrujiOrderDto, EditCrujiOrderDto, CrujiOrderLineDto, PatchCrujiOrderDto, SaveCrujiProductDto } from "./dto/cruji.dto";
+import { AddCrujiCategoryDto, CreateCrujiClientDto, CreateCrujiOrderDto, CreateCrujiWebOrderDto, EditCrujiOrderDto, CrujiOrderLineDto, PatchCrujiOrderDto, SaveCrujiProductDto } from "./dto/cruji.dto";
 import { TrackCrujiActivityDto } from "./dto/track-cruji-activity.dto";
 
 // CRUJI (restaurante) con tablas propias (18/11/2026). Cada cambio sube la version
@@ -16,9 +16,91 @@ const iso = (column: string) => `DATE_FORMAT(${column}, '%Y-%m-%dT%H:%i:%sZ')`;
 
 export type CrujiStateResponse = { ok: boolean; version: number; unchanged?: boolean; state: unknown | null };
 
+// Pedidos de la web (11/12/2026): entran al espacio de Cruji (usuario "cruji", espacio 1).
+const WEB_WORKSPACE = 1;
+// Salsas de los combos: lo que manda la web -> como se llama en el sistema (igual que cruji.menu.ts del front).
+const WEB_SAUCES: Record<string, string> = { ajo: "Salsa de ajo", "búfalo": "Salsa búfalo", bufalo: "Salsa búfalo", mostaza: "Salsa de mostaza" };
+const WEB_PER_IP = { max: 5, windowMs: 10 * 60 * 1000 };
+const WEB_GLOBAL = { max: 60, windowMs: 60 * 60 * 1000 };
+
 @Injectable()
 export class CrujiService {
+  private readonly webHits = new Map<string, number[]>();
+  private readonly webAll: number[] = [];
+
   constructor(private readonly databaseService: DatabaseService) {}
+
+  // Pedido hecho desde la web de pedidos: entra "por aceptar" y la caja lo ve como aviso.
+  async createWebOrder(dto: CreateCrujiWebOrderDto, ip: string): Promise<{ ok: true; orderNumber: number }> {
+    this.checkWebRate(ip);
+    const customerName = dto.customerName.trim();
+    if (!customerName) throw new BadRequestException("Falta el nombre.");
+    if (dto.mode === "delivery" && !(dto.address ?? "").trim()) throw new BadRequestException("Falta la dirección.");
+
+    const products = await this.databaseService.query<(RowDataPacket & { id: string; name: string; price: string })[]>(
+      `SELECT id, name, price FROM saas_cruji_products WHERE workspace_id = ? AND active = 1`,
+      [WEB_WORKSPACE]
+    );
+    const ingredientRows = await this.databaseService.query<(RowDataPacket & { product_id: string; name: string })[]>(
+      `SELECT i.product_id, i.name FROM saas_cruji_product_ingredients i JOIN saas_cruji_products p ON p.id = i.product_id WHERE p.workspace_id = ?`,
+      [WEB_WORKSPACE]
+    );
+
+    const lines: CrujiOrderLineDto[] = dto.lines.map((input) => {
+      const product = products.find((item) => item.name === input.combo.trim());
+      if (!product) throw new BadRequestException("Ese combo no está disponible: " + input.combo.slice(0, 40));
+      // Opcion "A / B" (papas o aros): la primera es la de siempre; otra se anota "con X".
+      const choice = ingredientRows.filter((row) => row.product_id === product.id).map((row) => row.name.split("/").map((value) => value.trim()).filter(Boolean)).find((options) => options.length > 1);
+      let swapTo: string | null = null;
+      if (choice && input.side) {
+        const picked = choice.find((option) => option.toLowerCase() === input.side!.trim().toLowerCase());
+        if (!picked) throw new BadRequestException("Esa opción no existe: " + input.side.slice(0, 40));
+        if (picked !== choice[0]) swapTo = picked;
+      }
+      const sauces: string[] = [];
+      for (const sauce of input.sauces ?? []) {
+        const label = WEB_SAUCES[sauce.trim().toLowerCase()];
+        if (!label) throw new BadRequestException("Esa salsa no existe: " + sauce.slice(0, 30));
+        if (!sauces.includes(label)) sauces.push(label);
+      }
+      let name = product.name;
+      if (swapTo) name += " · con " + swapTo.toLowerCase();
+      if (sauces.length) name += " · " + sauces.map((sauce) => sauce.toLowerCase()).join(", ");
+      return {
+        productId: product.id,
+        name,
+        baseName: product.name,
+        price: Number(product.price),
+        qty: input.qty,
+        extras: [...(swapTo ? [swapTo] : []), ...sauces],
+        removed: swapTo && choice ? [choice[0]] : []
+      };
+    });
+
+    const reply = await this.createOrder(WEB_WORKSPACE, {
+      channel: "web",
+      kind: dto.mode,
+      lines,
+      note: (dto.note ?? "").trim(),
+      clientName: customerName,
+      address: dto.mode === "delivery" ? (dto.address ?? "").trim() : "",
+      payment: "efectivo"
+    });
+    return { ok: true, orderNumber: reply.orderNumber };
+  }
+
+  // Limite simple (en memoria) para que nadie llene el sistema de pedidos falsos.
+  private checkWebRate(ip: string) {
+    const now = Date.now();
+    const mine = (this.webHits.get(ip) ?? []).filter((time) => now - time < WEB_PER_IP.windowMs);
+    while (this.webAll.length && now - this.webAll[0] >= WEB_GLOBAL.windowMs) this.webAll.shift();
+    if (mine.length >= WEB_PER_IP.max || this.webAll.length >= WEB_GLOBAL.max) {
+      throw new HttpException("Demasiados pedidos seguidos. Probá en unos minutos.", HttpStatus.TOO_MANY_REQUESTS);
+    }
+    mine.push(now);
+    this.webHits.set(ip, mine);
+    this.webAll.push(now);
+  }
 
   // Registro interno de uso (para Movimientos): quien entro y que hizo.
   async trackActivity(dto: TrackCrujiActivityDto, userAgent?: string): Promise<void> {
@@ -354,7 +436,7 @@ export class CrujiService {
           dto.channel,
           dto.kind,
           // Lo que levanta la mesa lo acepta la caja; lo que ingresa la caja entra aceptado.
-          dto.channel === "mesa" ? "por_aceptar" : "aceptado",
+          dto.channel === "mesa" || dto.channel === "web" ? "por_aceptar" : "aceptado",
           dto.table ?? null,
           (dto.note ?? "").trim(),
           (dto.clientName ?? "").trim(),

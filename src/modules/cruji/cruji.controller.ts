@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Headers, Param, ParseIntPipe, Patch, Post, Put, Query, Req, UseGuards } from "@nestjs/common";
 import type { Request } from "express";
 import { bearerToken, CrujiAuthGuard, CrujiAuthService, CrujiPublic, type CrujiUser } from "./cruji-auth.service";
-import { AddCrujiCategoryDto, CreateCrujiClientDto, CreateCrujiOrderDto, EditCrujiOrderDto, CrujiLoginDto, CrujiExpenseDto, CrujiOpeningDto, CrujiPaymentDto, CrujiStockDto, PatchCrujiOrderDto, SaveCrujiProductDto } from "./dto/cruji.dto";
+import { AddCrujiCategoryDto, CreateCrujiClientDto, CreateCrujiOrderDto, CreateCrujiWebOrderDto, EditCrujiOrderDto, CrujiLoginDto, CrujiExpenseDto, CrujiOpeningDto, CrujiPaymentDto, CrujiStockDto, PatchCrujiOrderDto, SaveCrujiProductDto } from "./dto/cruji.dto";
 import { TrackCrujiActivityDto } from "./dto/track-cruji-activity.dto";
 import { CrujiService } from "./cruji.service";
 
@@ -49,6 +49,14 @@ export class CrujiController {
   async trackActivity(@Body() dto: TrackCrujiActivityDto, @Headers("user-agent") userAgent?: string) {
     await this.crujiService.trackActivity(dto, userAgent);
     return { ok: true };
+  }
+
+  // Pedido hecho desde la web de pedidos (frontend-cruji-menu), sin login (11/12/2026).
+  @CrujiPublic()
+  @Post("web-order")
+  createWebOrder(@Req() request: Request, @Body() dto: CreateCrujiWebOrderDto) {
+    const forwarded = String(request.headers["x-forwarded-for"] ?? "").split(",")[0].trim();
+    return this.crujiService.createWebOrder(dto, forwarded || request.ip || "?");
   }
 
   @Post("orders")

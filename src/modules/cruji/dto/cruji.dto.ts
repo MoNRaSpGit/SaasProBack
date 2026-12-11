@@ -1,7 +1,7 @@
 import { Type } from "class-transformer";
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsNumber, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateNested } from "class-validator";
 
-export const CRUJI_CHANNELS = ["mesa", "mostrador", "whatsapp"] as const;
+export const CRUJI_CHANNELS = ["mesa", "mostrador", "whatsapp", "web"] as const;
 export const CRUJI_KINDS = ["salon", "delivery", "retiro"] as const;
 export const CRUJI_PAYMENTS = ["efectivo", "tarjeta", "cuenta", "transferencia"] as const; // "tarjeta" se muestra como POS
 
@@ -59,6 +59,59 @@ export class CrujiOrderLineDto {
   @IsString({ each: true })
   @MaxLength(80, { each: true })
   removed?: string[];
+}
+
+// Pedido que hace un cliente desde la web de pedidos (11/12/2026). Publico: el servidor
+// NO confia en precios ni nombres -- solo recibe el combo, la cantidad y las opciones, y arma
+// el renglon con el producto real del menu.
+export class CrujiWebOrderLineDto {
+  @IsString()
+  @MaxLength(40)
+  combo!: string;
+
+  @IsInt()
+  @Min(1)
+  @Max(20)
+  qty!: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  side?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5)
+  @IsString({ each: true })
+  @MaxLength(30, { each: true })
+  sauces?: string[];
+}
+
+export class CreateCrujiWebOrderDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(80)
+  customerName!: string;
+
+  @IsIn(["retiro", "delivery"])
+  mode!: "retiro" | "delivery";
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  address?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  note?: string;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => CrujiWebOrderLineDto)
+  lines!: CrujiWebOrderLineDto[];
 }
 
 export class CreateCrujiOrderDto {
