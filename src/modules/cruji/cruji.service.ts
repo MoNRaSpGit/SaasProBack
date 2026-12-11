@@ -20,6 +20,9 @@ export type CrujiStateResponse = { ok: boolean; version: number; unchanged?: boo
 const WEB_WORKSPACE = 1;
 // Salsas de los combos: lo que manda la web -> como se llama en el sistema (igual que cruji.menu.ts del front).
 const WEB_SAUCES: Record<string, string> = { ajo: "Salsa de ajo", "búfalo": "Salsa búfalo", bufalo: "Salsa búfalo", mostaza: "Salsa de mostaza" };
+// Salsas de los combos (11/12/2026): 1 incluida; cada una de mas suma $40 (igual que el sistema y la web).
+const INCLUDED_SAUCES = 1;
+const EXTRA_SAUCE_PRICE = 40;
 const WEB_PER_IP = { max: 5, windowMs: 10 * 60 * 1000 };
 const WEB_GLOBAL = { max: 60, windowMs: 60 * 60 * 1000 };
 
@@ -70,7 +73,7 @@ export class CrujiService {
         productId: product.id,
         name,
         baseName: product.name,
-        price: Number(product.price),
+        price: Number(product.price) + Math.max(0, sauces.length - INCLUDED_SAUCES) * EXTRA_SAUCE_PRICE,
         qty: input.qty,
         extras: [...(swapTo ? [swapTo] : []), ...sauces],
         removed: swapTo && choice ? [choice[0]] : []
