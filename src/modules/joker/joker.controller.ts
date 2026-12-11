@@ -56,12 +56,19 @@ export class JokerController {
   // lo pregunta (y lo muestra) cuando quien entro es el administrador.
   @Get("notice")
   async getNotice() {
-    return { active: await this.noticesService.isActiveFor("joker", APP_WIDE_USER) };
+    return this.noticesService.getFor("joker", APP_WIDE_USER);
   }
 
   @Post("notice/seen")
   async noticeSeen() {
     await this.noticesService.markSeen("joker", APP_WIDE_USER);
+    return { ok: true };
+  }
+
+  // "Aceptar" en el cartel (11/12/2026): se apaga.
+  @Post("notice/accept")
+  async noticeAccept() {
+    await this.noticesService.accept("joker", APP_WIDE_USER);
     return { ok: true };
   }
 

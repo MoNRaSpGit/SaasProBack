@@ -54,7 +54,8 @@ export class DistribuidoraController {
   @Get("notice")
   async getNotice(@Headers("authorization") authorization: string | undefined) {
     const user = await this.distribuidoraAuthService.requireUser(authorization);
-    return { active: user.role === "admin" && (await this.noticesService.isActiveFor("distribuidora", APP_WIDE_USER)) };
+    if (user.role !== "admin") return { active: false, kind: null, dueDate: null };
+    return this.noticesService.getFor("distribuidora", APP_WIDE_USER);
   }
 
   @HttpCode(HttpStatus.OK)
@@ -62,6 +63,15 @@ export class DistribuidoraController {
   async noticeSeen(@Headers("authorization") authorization: string | undefined) {
     const user = await this.distribuidoraAuthService.requireUser(authorization);
     if (user.role === "admin") await this.noticesService.markSeen("distribuidora", APP_WIDE_USER);
+    return { ok: true };
+  }
+
+  // "Aceptar" en el cartel (11/12/2026): se apaga. Solo el administrador.
+  @HttpCode(HttpStatus.OK)
+  @Post("notice/accept")
+  async noticeAccept(@Headers("authorization") authorization: string | undefined) {
+    const user = await this.distribuidoraAuthService.requireUser(authorization);
+    if (user.role === "admin") await this.noticesService.accept("distribuidora", APP_WIDE_USER);
     return { ok: true };
   }
 

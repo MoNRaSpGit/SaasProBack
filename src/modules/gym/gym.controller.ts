@@ -20,7 +20,7 @@ export class GymController {
   @Get("notice")
   async getNotice(@Headers("authorization") authorization: string | undefined) {
     const user = await this.gymAuthService.requireUser(authorization);
-    return { active: await this.noticesService.isActiveFor("gym", user.workspaceKey) };
+    return this.noticesService.getFor("gym", user.workspaceKey);
   }
 
   @HttpCode(HttpStatus.OK)
@@ -28,6 +28,15 @@ export class GymController {
   async noticeSeen(@Headers("authorization") authorization: string | undefined) {
     const user = await this.gymAuthService.requireUser(authorization);
     await this.noticesService.markSeen("gym", user.workspaceKey);
+    return { ok: true };
+  }
+
+  // "Aceptar" en el cartel (11/12/2026): se apaga.
+  @HttpCode(HttpStatus.OK)
+  @Post("notice/accept")
+  async noticeAccept(@Headers("authorization") authorization: string | undefined) {
+    const user = await this.gymAuthService.requireUser(authorization);
+    await this.noticesService.accept("gym", user.workspaceKey);
     return { ok: true };
   }
 

@@ -33,12 +33,19 @@ export class GabyController {
   // Aviso de demora activado desde Scrum (aplica a toda la app: no hay login).
   @Get("notice")
   async getNotice() {
-    return { active: await this.noticesService.isActiveFor("gaby", APP_WIDE_USER) };
+    return this.noticesService.getFor("gaby", APP_WIDE_USER);
   }
 
   @Post("notice/seen")
   async noticeSeen() {
     await this.noticesService.markSeen("gaby", APP_WIDE_USER);
+    return { ok: true };
+  }
+
+  // "Aceptar" en el cartel (11/12/2026): se apaga.
+  @Post("notice/accept")
+  async noticeAccept() {
+    await this.noticesService.accept("gaby", APP_WIDE_USER);
     return { ok: true };
   }
 

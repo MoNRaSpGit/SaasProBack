@@ -36,7 +36,7 @@ export class ScrumController {
 
   @Put("clients/:id/notice")
   setClientNotice(@Param("id", ParseIntPipe) clientId: number, @Body() dto: SetScrumClientNoticeDto) {
-    return this.noticesService.setForClient(clientId, dto.appKey, dto.appUsername, dto.active);
+    return this.noticesService.setForClient(clientId, dto.appKey, dto.appUsername, dto.active, dto.kind ?? null);
   }
 
   @Get("workspace")

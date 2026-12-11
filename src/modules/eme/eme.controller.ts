@@ -43,13 +43,21 @@ export class EmeController {
   @EmePublic()
   @Get("notice")
   async getNotice() {
-    return { active: await this.noticesService.isActiveFor("eme", APP_WIDE_USER) };
+    return this.noticesService.getFor("eme", APP_WIDE_USER);
   }
 
   @EmePublic()
   @Post("notice/seen")
   async noticeSeen() {
     await this.noticesService.markSeen("eme", APP_WIDE_USER);
+    return { ok: true };
+  }
+
+  // "Aceptar" en el cartel (11/12/2026): se apaga.
+  @EmePublic()
+  @Post("notice/accept")
+  async noticeAccept() {
+    await this.noticesService.accept("eme", APP_WIDE_USER);
     return { ok: true };
   }
 
