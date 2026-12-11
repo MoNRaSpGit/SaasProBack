@@ -60,12 +60,16 @@ export class CrujiService {
         if (!picked) throw new BadRequestException("Esa opción no existe: " + input.side.slice(0, 40));
         if (picked !== choice[0]) swapTo = picked;
       }
-      const sauces: string[] = [];
+      // Una salsa puede repetirse (2 de ajo): se cuenta y se anota "Salsa de ajo x2". Tope: 9 en total.
+      const counts = new Map<string, number>();
       for (const sauce of input.sauces ?? []) {
         const label = WEB_SAUCES[sauce.trim().toLowerCase()];
         if (!label) throw new BadRequestException("Esa salsa no existe: " + sauce.slice(0, 30));
-        if (!sauces.includes(label)) sauces.push(label);
+        counts.set(label, (counts.get(label) ?? 0) + 1);
       }
+      const sauceTotal = [...counts.values()].reduce((sum, n) => sum + n, 0);
+      if (sauceTotal > 9) throw new BadRequestException("Demasiadas salsas en un mismo combo.");
+      const sauces = [...counts].map(([label, n]) => (n > 1 ? label + " x" + n : label));
       let name = product.name;
       if (swapTo) name += " · con " + swapTo.toLowerCase();
       if (sauces.length) name += " · " + sauces.map((sauce) => sauce.toLowerCase()).join(", ");
@@ -73,7 +77,7 @@ export class CrujiService {
         productId: product.id,
         name,
         baseName: product.name,
-        price: Number(product.price) + Math.max(0, sauces.length - INCLUDED_SAUCES) * EXTRA_SAUCE_PRICE,
+        price: Number(product.price) + Math.max(0, sauceTotal - INCLUDED_SAUCES) * EXTRA_SAUCE_PRICE,
         qty: input.qty,
         extras: [...(swapTo ? [swapTo] : []), ...sauces],
         removed: swapTo && choice ? [choice[0]] : []

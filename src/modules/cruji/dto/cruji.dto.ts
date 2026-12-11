@@ -81,7 +81,7 @@ export class CrujiWebOrderLineDto {
 
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(5)
+  @ArrayMaxSize(12)
   @IsString({ each: true })
   @MaxLength(30, { each: true })
   sauces?: string[];
