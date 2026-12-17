@@ -488,6 +488,12 @@ export class CrujiService {
         `UPDATE saas_cruji_orders SET courier_id = ?, status = 'en_camino' WHERE id = ? AND workspace_id = ? AND status IN ('aceptado','en_camino')`,
         [dto.courierId, id, ws]
       );
+    } else if (dto.action === "sent") {
+      // Enviado (17/12/2026): modo simple, pasa a "en camino" sin elegir repartidor.
+      result = await this.databaseService.execute<ResultSetHeader>(
+        `UPDATE saas_cruji_orders SET status = 'en_camino' WHERE id = ? AND workspace_id = ? AND status = 'aceptado'`,
+        [id, ws]
+      );
     } else {
       result = await this.databaseService.execute<ResultSetHeader>(
         `UPDATE saas_cruji_orders SET status = 'entregado', delivered_at = UTC_TIMESTAMP() WHERE id = ? AND workspace_id = ? AND status IN ('aceptado','en_camino')`,

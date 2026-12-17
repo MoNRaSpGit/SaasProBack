@@ -165,8 +165,8 @@ export class CreateCrujiOrderDto {
 }
 
 export class PatchCrujiOrderDto {
-  @IsIn(["accept", "reject", "courier", "delivered", "kind", "cancel"])
-  action!: "accept" | "reject" | "courier" | "delivered" | "kind" | "cancel";
+  @IsIn(["accept", "reject", "courier", "sent", "delivered", "kind", "cancel"])
+  action!: "accept" | "reject" | "courier" | "sent" | "delivered" | "kind" | "cancel";
 
   // action "kind" (19/11/2026): pasar el pedido a mostrador (retiro) o delivery.
   @IsOptional()
