@@ -27,6 +27,7 @@ import { OriolModule } from "./modules/oriol/oriol.module";
 import { PeluqueriaModule } from "./modules/peluqueria/peluqueria.module";
 import { PilotoVistaModule } from "./modules/piloto-vista/piloto-vista.module";
 import { PilotoModule } from "./modules/piloto/piloto.module";
+import { MauroModule } from "./modules/mauro/mauro.module";
 import { GabyModule } from "./modules/gaby/gaby.module";
 import { SantiModule } from "./modules/santi/santi.module";
 import { PlanillaModule } from "./modules/planilla/planilla.module";
@@ -70,6 +71,7 @@ import { RequestLoggingMiddleware } from "./shared/http/request-logging.middlewa
     CarnetModule,
     JuezModule,
     PilotoModule,
+    MauroModule,
     GabyModule,
     SantiModule,
     QqModule,
