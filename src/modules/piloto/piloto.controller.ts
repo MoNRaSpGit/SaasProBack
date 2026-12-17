@@ -248,12 +248,8 @@ export class PilotoController {
     return client;
   }
 
-  @Delete("clients/:id")
-  async deleteClient(@Param("id", ParseIntPipe) id: number) {
-    const client = await this.clientsService.deleteClient(id);
-    await this.auditService.record({ action: "delete", entityType: "client", entityId: id, entityLabel: client.name });
-    return { ok: true };
-  }
+  // 17/12/2026 (pedido del usuario): los clientes NO se borran desde la app ni
+  // por la API; solo a mano desde la base (UPDATE ... SET deleted_at = NOW()).
 
   @Get("account-entries")
   listAccountEntries(@Query("clientId") clientId?: string) {

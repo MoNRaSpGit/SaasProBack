@@ -120,19 +120,6 @@ export class PilotoClientsService {
     return mapClient(rows[0]);
   }
 
-  // Borrado logico: sale de la lista pero queda en el historial. Nunca si
-  // todavia hay saldo.
-  async deleteClient(clientId: number): Promise<PilotoClient> {
-    return this.databaseService.withTransaction(async (connection) => {
-      const client = await this.lockClient(connection, clientId);
-      if ((await this.balanceCents(connection, clientId)) !== 0) {
-        throw new BadRequestException("No se puede borrar: el cliente todavía tiene saldo en la cuenta.");
-      }
-      await connection.execute(`UPDATE saas_piloto_clients SET deleted_at = NOW() WHERE id = ?`, [clientId]);
-      return client;
-    });
-  }
-
   async listAccountEntries(clientId?: number): Promise<PilotoAccountEntry[]> {
     const rows = await this.databaseService.query<PilotoAccountEntryRow[]>(
       `SELECT * FROM saas_piloto_account_entries WHERE ${OPEN} ${clientId ? "AND client_id = ?" : ""} ORDER BY created_at DESC, id DESC`,
