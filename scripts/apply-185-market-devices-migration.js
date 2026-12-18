@@ -16,10 +16,10 @@ function loadEnvFile() {
 
 async function main() {
   loadEnvFile();
-  const sql = fs.readFileSync(path.join(__dirname, "..", "db", "migrations", "185_saas_market_core.sql"), "utf8");
+  const sql = fs.readFileSync(path.join(__dirname, "..", "db", "migrations", "185_saas_market_devices.sql"), "utf8");
   const connection = await mysql.createConnection({ uri: process.env.DATABASE_URL, multipleStatements: true });
   await connection.query(sql.replace(/^--.*$/gm, ""));
-  const [rows] = await connection.query("SELECT table_name AS t FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE 'saas_market_%' ORDER BY 1");
+  const [rows] = await connection.query("SELECT table_name AS t FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE 'saas_market_devices' ORDER BY 1");
   await connection.end();
   console.log("migration-185-ok", rows.map((r) => r.t).join(", "));
 }
