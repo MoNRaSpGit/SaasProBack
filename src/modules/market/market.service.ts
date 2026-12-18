@@ -96,7 +96,7 @@ export class MarketService {
       params.push(String(Math.min(Math.max(maxStock, 0), 1000000)));
     }
     const rows = await this.databaseService.query<ProductRow[]>(
-      `SELECT ${PRODUCT_COLUMNS} FROM ${tenantTable(user.tenantId, "products")}${conditions.length ? " WHERE " + conditions.join(" AND ") : ""} ORDER BY ${maxStock !== null ? "stock ASC, name ASC" : "name ASC"} LIMIT 100`,
+      `SELECT ${PRODUCT_COLUMNS} FROM ${tenantTable(user.tenantId, "products")}${conditions.length ? " WHERE " + conditions.join(" AND ") : ""} ORDER BY ${maxStock !== null ? "stock ASC, name ASC" : "name ASC"} LIMIT ${maxStock !== null ? 500 : 100}`,
       params
     );
     return { items: rows.map(mapProduct) };
