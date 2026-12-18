@@ -200,7 +200,7 @@ export class SaveCrujiProductDto {
   @IsArray()
   @ArrayMaxSize(40)
   @IsString({ each: true })
-  @MaxLength(80, { each: true })
+  @MaxLength(160, { each: true })
   ingredients?: string[];
 
   // Costo del producto (precio - ganancia), 19/11/2026. Si no viene, en una
