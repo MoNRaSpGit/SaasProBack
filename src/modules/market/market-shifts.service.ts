@@ -1,0 +1,193 @@
+import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { ResultSetHeader, RowDataPacket } from "mysql2";
+import { DatabaseService } from "../../shared/database/database.service";
+import { CloseShiftDto, OpenShiftDto, SaveShiftsDto } from "./dto/shifts.dto";
+import { MarketEventsService } from "./market-events.service";
+import { tenantTable } from "./market-schema";
+import { buildDayRangeUtc, getTodayDateLabel } from "./market.dateUtils";
+import type { MarketShift, MarketShiftSession, MarketUser } from "./market.types";
+
+type ShiftRow = RowDataPacket & { id: number; name: string; sort_order: number; active: number };
+type SessionRow = RowDataPacket & {
+  id: number;
+  shift_id: number | null;
+  shift_name: string;
+  user_id: number;
+  user_name: string;
+  opening_cash: string | number;
+  opened_at: string;
+  closed_at: string | null;
+  counted_cash: string | number | null;
+  expected_cash: string | number | null;
+};
+
+const SESSION_COLUMNS = `id, shift_id, shift_name, user_id, user_name, opening_cash,
+  DATE_FORMAT(opened_at, '%Y-%m-%dT%H:%i:%s') AS opened_at,
+  DATE_FORMAT(closed_at, '%Y-%m-%dT%H:%i:%s') AS closed_at, counted_cash, expected_cash`;
+
+const cents = (value: string | number) => Math.round(Number(value) * 100);
+
+function mapSession(row: SessionRow): MarketShiftSession {
+  const counted = row.counted_cash === null ? null : Number(row.counted_cash);
+  const expected = row.expected_cash === null ? null : Number(row.expected_cash);
+  return {
+    id: row.id,
+    shiftId: row.shift_id,
+    shiftName: row.shift_name,
+    userId: row.user_id,
+    userName: row.user_name,
+    openingCash: Number(row.opening_cash),
+    openedAt: `${row.opened_at}Z`,
+    closedAt: row.closed_at ? `${row.closed_at}Z` : null,
+    countedCash: counted,
+    expectedCash: expected,
+    difference: counted !== null && expected !== null ? (cents(counted) - cents(expected)) / 100 : null
+  };
+}
+
+// Turnos configurables por cliente + caja inicial + cierre de caja (18/12/2026).
+// El operario elige su turno y declara la caja inicial al entrar; al cerrar cuenta el efectivo y
+// se compara con lo esperado (caja inicial + ventas en efectivo + cobros de cuenta de ESE turno).
+@Injectable()
+export class MarketShiftsService {
+  constructor(
+    private readonly databaseService: DatabaseService,
+    private readonly eventsService: MarketEventsService
+  ) {}
+
+  async listShifts(tenantId: number): Promise<MarketShift[]> {
+    const rows = await this.databaseService.query<ShiftRow[]>(
+      `SELECT id, name, sort_order, active FROM ${tenantTable(tenantId, "shifts")} WHERE active = 1 ORDER BY sort_order ASC, id ASC`
+    );
+    return rows.map((row) => ({ id: row.id, name: row.name, sortOrder: row.sort_order, active: true }));
+  }
+
+  // Configuracion (admin): la lista completa de turnos. Se conservan los ids de los que ya existen
+  // (por nombre) para no perder el historial; los que no vienen quedan inactivos.
+  async saveShifts(user: MarketUser, dto: SaveShiftsDto): Promise<MarketShift[]> {
+    const table = tenantTable(user.tenantId, "shifts");
+    const names = dto.shifts.map((shift) => shift.name.trim()).filter(Boolean);
+    await this.databaseService.withTransaction(async (connection) => {
+      await connection.execute(`UPDATE ${table} SET active = 0`);
+      let order = 0;
+      for (const name of names) {
+        const [existing] = await connection.execute<ShiftRow[]>(`SELECT id FROM ${table} WHERE name = ? LIMIT 1`, [name]);
+        if (existing[0]) {
+          await connection.execute(`UPDATE ${table} SET active = 1, sort_order = ? WHERE id = ?`, [order, existing[0].id]);
+        } else {
+          await connection.execute(`INSERT INTO ${table} (name, sort_order) VALUES (?, ?)`, [name, order]);
+        }
+        order += 1;
+      }
+    });
+    await this.eventsService.log(user, "shifts_config", `Turnos configurados: ${names.join(", ") || "ninguno"}`);
+    return this.listShifts(user.tenantId);
+  }
+
+  async getCurrentSession(user: MarketUser): Promise<MarketShiftSession | null> {
+    const rows = await this.databaseService.query<SessionRow[]>(
+      `SELECT ${SESSION_COLUMNS} FROM ${tenantTable(user.tenantId, "shift_sessions")} WHERE user_id = ? AND closed_at IS NULL ORDER BY id DESC LIMIT 1`,
+      [user.userId]
+    );
+    return rows[0] ? mapSession(rows[0]) : null;
+  }
+
+  // Para vender: id del turno abierto del usuario. Si el cliente usa turnos y un operario no abrio
+  // el suyo, no puede vender (la caja no cerraria). El administrador puede vender sin turno.
+  async sessionIdForSale(user: MarketUser): Promise<number | null> {
+    if (!user.features.includes("shifts")) return null;
+    const current = await this.getCurrentSession(user);
+    if (current) return current.id;
+    if (user.role === "admin") return null;
+    const shifts = await this.listShifts(user.tenantId);
+    if (shifts.length) throw new ConflictException("Abrí tu turno antes de vender.");
+    return null;
+  }
+
+  async openShift(user: MarketUser, dto: OpenShiftDto): Promise<MarketShiftSession> {
+    if (await this.getCurrentSession(user)) {
+      throw new ConflictException("Ya tenés un turno abierto.");
+    }
+    const shifts = await this.listShifts(user.tenantId);
+    const shift = shifts.find((item) => item.id === dto.shiftId);
+    if (!shift) throw new NotFoundException("Turno no encontrado.");
+
+    const userName = user.fullName || user.username;
+    const result = await this.databaseService.execute<ResultSetHeader>(
+      `INSERT INTO ${tenantTable(user.tenantId, "shift_sessions")} (shift_id, shift_name, user_id, user_name, opening_cash) VALUES (?, ?, ?, ?, ?)`,
+      [shift.id, shift.name, user.userId, userName, dto.openingCash]
+    );
+    await this.eventsService.log(user, "shift_open", `Abrió ${shift.name} con caja inicial de $${dto.openingCash}`);
+    return this.getSession(user.tenantId, Number(result.insertId));
+  }
+
+  async closeShift(user: MarketUser, dto: CloseShiftDto): Promise<MarketShiftSession> {
+    const current = await this.getCurrentSession(user);
+    if (!current) throw new ConflictException("No tenés un turno abierto.");
+
+    const expected = (await this.expectedCashCents(user.tenantId, current)) / 100;
+    await this.databaseService.execute(
+      `UPDATE ${tenantTable(user.tenantId, "shift_sessions")} SET closed_at = NOW(), counted_cash = ?, expected_cash = ?, note = ? WHERE id = ?`,
+      [dto.countedCash, expected, dto.note?.trim() || null, current.id]
+    );
+    this.eventsService.clearLiveCart(user);
+    const closed = await this.getSession(user.tenantId, current.id);
+    const diff = closed.difference ?? 0;
+    const diffText = diff === 0 ? "caja justa" : diff > 0 ? `sobran $${diff}` : `faltan $${Math.abs(diff)}`;
+    await this.eventsService.log(user, "shift_close", `Cerró ${current.shiftName}: contó $${dto.countedCash}, esperado $${expected} (${diffText})`);
+    return closed;
+  }
+
+  // Cierre de caja (admin): turnos del dia con su resumen. Sin `date` es hoy (Montevideo).
+  async listSessionsForDay(tenantId: number, dateLabel?: string) {
+    const date = dateLabel || getTodayDateLabel();
+    const { startIso, endIso } = buildDayRangeUtc(date);
+    const rows = await this.databaseService.query<SessionRow[]>(
+      `SELECT ${SESSION_COLUMNS} FROM ${tenantTable(tenantId, "shift_sessions")} WHERE opened_at >= ? AND opened_at < ? ORDER BY opened_at ASC`,
+      [startIso, endIso]
+    );
+    const sessions: (MarketShiftSession & { cashSales: number; cardSales: number; creditSales: number; accountPayments: number; liveExpected: number })[] = [];
+    for (const row of rows) {
+      const session = mapSession(row);
+      const totals = await this.sessionTotals(tenantId, session.id);
+      sessions.push({
+        ...session,
+        cashSales: totals.cash / 100,
+        cardSales: totals.card / 100,
+        creditSales: totals.credit / 100,
+        accountPayments: totals.payments / 100,
+        liveExpected: (cents(session.openingCash) + totals.cash + totals.payments) / 100
+      });
+    }
+    return { date, sessions };
+  }
+
+  private async getSession(tenantId: number, sessionId: number): Promise<MarketShiftSession> {
+    const rows = await this.databaseService.query<SessionRow[]>(
+      `SELECT ${SESSION_COLUMNS} FROM ${tenantTable(tenantId, "shift_sessions")} WHERE id = ? LIMIT 1`,
+      [sessionId]
+    );
+    if (!rows[0]) throw new NotFoundException("Turno no encontrado.");
+    return mapSession(rows[0]);
+  }
+
+  private async sessionTotals(tenantId: number, sessionId: number) {
+    const sales = await this.databaseService.query<(RowDataPacket & { payment_method: string; total: string })[]>(
+      `SELECT payment_method, COALESCE(SUM(total_amount), 0) AS total FROM ${tenantTable(tenantId, "sales")}
+       WHERE shift_session_id = ? AND status = 'confirmed' GROUP BY payment_method`,
+      [sessionId]
+    );
+    const payments = await this.databaseService.query<(RowDataPacket & { total: string })[]>(
+      `SELECT COALESCE(SUM(amount), 0) AS total FROM ${tenantTable(tenantId, "account_payments")} WHERE shift_session_id = ? AND voided_at IS NULL`,
+      [sessionId]
+    );
+    const byMethod = (method: string) => cents(sales.find((row) => row.payment_method === method)?.total ?? 0);
+    return { cash: byMethod("efectivo"), card: byMethod("tarjeta"), credit: byMethod("credito"), payments: cents(payments[0]?.total ?? 0) };
+  }
+
+  // Esperado en caja = caja inicial + ventas en efectivo + cobros de cuenta corriente (en efectivo).
+  private async expectedCashCents(tenantId: number, session: MarketShiftSession): Promise<number> {
+    const totals = await this.sessionTotals(tenantId, session.id);
+    return cents(session.openingCash) + totals.cash + totals.payments;
+  }
+}

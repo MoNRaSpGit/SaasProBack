@@ -28,6 +28,7 @@ import { PeluqueriaModule } from "./modules/peluqueria/peluqueria.module";
 import { PilotoVistaModule } from "./modules/piloto-vista/piloto-vista.module";
 import { PilotoModule } from "./modules/piloto/piloto.module";
 import { MauroModule } from "./modules/mauro/mauro.module";
+import { MarketModule } from "./modules/market/market.module";
 import { GabyModule } from "./modules/gaby/gaby.module";
 import { SantiModule } from "./modules/santi/santi.module";
 import { PlanillaModule } from "./modules/planilla/planilla.module";
@@ -72,6 +73,7 @@ import { RequestLoggingMiddleware } from "./shared/http/request-logging.middlewa
     JuezModule,
     PilotoModule,
     MauroModule,
+    MarketModule,
     GabyModule,
     SantiModule,
     QqModule,

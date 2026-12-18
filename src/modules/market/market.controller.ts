@@ -1,0 +1,227 @@
+import { Body, Controller, Delete, Get, Headers, HttpCode, HttpStatus, Param, ParseIntPipe, Patch, Post, Put, Query, Res } from "@nestjs/common";
+import type { Response } from "express";
+import { CreateMarketClientDto } from "./dto/create-market-client.dto";
+import { CreateMarketAccountPaymentDto, CreateMarketCreditSaleDto } from "./dto/create-market-credit.dto";
+import { CreateMarketProductDto } from "./dto/create-market-product.dto";
+import { CreateMarketSaleDto } from "./dto/create-market-sale.dto";
+import { LiveCartDto } from "./dto/live-cart.dto";
+import { LoginMarketUserDto } from "./dto/login-market-user.dto";
+import { CloseShiftDto, OpenShiftDto, SaveShiftsDto } from "./dto/shifts.dto";
+import { SignQzRequestDto } from "./dto/sign-qz-request.dto";
+import { UpdateMarketProductDto } from "./dto/update-market-product.dto";
+import { MarketAuthService } from "./market-auth.service";
+import { MarketClientsService } from "./market-clients.service";
+import { MarketEventsService } from "./market-events.service";
+import { MarketPrintingService } from "./market-printing.service";
+import { MarketShiftsService } from "./market-shifts.service";
+import { MarketService } from "./market.service";
+
+// Logic Lab Market (18/12/2026): un solo sistema para varios comercios. Cada pedido lleva el token
+// de sesion; de ahi sale el cliente (tenant) y SOLO se tocan las tablas de ese cliente. El plan
+// y el rol se verifican aca (no alcanza con esconder pestanas en la app).
+@Controller("market")
+export class MarketController {
+  constructor(
+    private readonly auth: MarketAuthService,
+    private readonly marketService: MarketService,
+    private readonly clientsService: MarketClientsService,
+    private readonly shiftsService: MarketShiftsService,
+    private readonly eventsService: MarketEventsService,
+    private readonly printingService: MarketPrintingService
+  ) {}
+
+  // ---- Sesion ----
+
+  @HttpCode(HttpStatus.OK)
+  @Post("auth/login")
+  async login(@Body() dto: LoginMarketUserDto) {
+    const result = await this.auth.login(dto);
+    await this.eventsService.log(result.user, "login", `Inició sesión (${result.user.role})`);
+    return result;
+  }
+
+  @HttpCode(HttpStatus.OK)
+  @Post("auth/logout")
+  async logout(@Headers("authorization") authorization: string | undefined) {
+    await this.auth.logout(authorization);
+    return { ok: true };
+  }
+
+  // Todo lo que la app necesita al abrir: usuario, funciones del plan, turnos y turno abierto.
+  @Get("me")
+  async me(@Headers("authorization") authorization: string | undefined) {
+    const user = await this.auth.requireUser(authorization);
+    const withShifts = user.features.includes("shifts");
+    return {
+      user,
+      shifts: withShifts ? await this.shiftsService.listShifts(user.tenantId) : [],
+      currentShift: withShifts ? await this.shiftsService.getCurrentSession(user) : null
+    };
+  }
+
+  // ---- Productos y ventas ----
+
+  @Get("products")
+  async listProducts(@Headers("authorization") authorization: string | undefined, @Query("search") search?: string, @Query("withStock") withStock?: string) {
+    const user = await this.auth.require(authorization, { feature: "sell" });
+    return this.marketService.listProducts(user, search, withStock === "1");
+  }
+
+  @Get("products/barcode/:barcode")
+  async findByBarcode(@Headers("authorization") authorization: string | undefined, @Param("barcode") barcode: string) {
+    const user = await this.auth.require(authorization, { feature: "sell" });
+    return this.marketService.findByBarcode(user, barcode);
+  }
+
+  @Post("products")
+  async createProduct(@Headers("authorization") authorization: string | undefined, @Body() dto: CreateMarketProductDto) {
+    const user = await this.auth.require(authorization, { feature: "sell" });
+    return this.marketService.createProduct(user, dto);
+  }
+
+  @Patch("products/:id")
+  async updateProduct(
+    @Headers("authorization") authorization: string | undefined,
+    @Param("id", ParseIntPipe) productId: number,
+    @Body() dto: UpdateMarketProductDto
+  ) {
+    const user = await this.auth.require(authorization, { feature: "sell" });
+    return this.marketService.updateProduct(user, productId, dto);
+  }
+
+  @Post("sales")
+  async createSale(@Headers("authorization") authorization: string | undefined, @Body() dto: CreateMarketSaleDto) {
+    const user = await this.auth.require(authorization, { feature: "sell" });
+    return this.marketService.createSale(user, dto);
+  }
+
+  // ---- Panel de control y Mes (solo administrador) ----
+
+  @Get("sales/summary")
+  async getSalesSummary(@Headers("authorization") authorization: string | undefined, @Query("date") date?: string) {
+    const user = await this.auth.require(authorization, { feature: "panel", admin: true });
+    return this.marketService.getSalesSummary(user.tenantId, date);
+  }
+
+  @Get("report/month")
+  async getMonth(@Headers("authorization") authorization: string | undefined, @Query("month") month?: string) {
+    const user = await this.auth.require(authorization, { feature: "month", admin: true });
+    return this.marketService.getMonth(user.tenantId, month);
+  }
+
+  // ---- Turnos y cierre de caja ----
+
+  @Put("shifts")
+  async saveShifts(@Headers("authorization") authorization: string | undefined, @Body() dto: SaveShiftsDto) {
+    const user = await this.auth.require(authorization, { feature: "shifts", admin: true });
+    return { shifts: await this.shiftsService.saveShifts(user, dto) };
+  }
+
+  @Post("shifts/open")
+  async openShift(@Headers("authorization") authorization: string | undefined, @Body() dto: OpenShiftDto) {
+    const user = await this.auth.require(authorization, { feature: "shifts" });
+    return { session: await this.shiftsService.openShift(user, dto) };
+  }
+
+  @Post("shifts/close")
+  async closeShift(@Headers("authorization") authorization: string | undefined, @Body() dto: CloseShiftDto) {
+    const user = await this.auth.require(authorization, { feature: "shifts" });
+    return { session: await this.shiftsService.closeShift(user, dto) };
+  }
+
+  // Cierre de caja del dia (administrador).
+  @Get("shifts/day")
+  async shiftsDay(@Headers("authorization") authorization: string | undefined, @Query("date") date?: string) {
+    const user = await this.auth.require(authorization, { feature: "shifts", admin: true });
+    return this.shiftsService.listSessionsForDay(user.tenantId, date);
+  }
+
+  // ---- Monitoreo (administrador) ----
+
+  @Get("monitor/events")
+  async monitorEvents(@Headers("authorization") authorization: string | undefined, @Query("sinceId") sinceId?: string) {
+    const user = await this.auth.require(authorization, { feature: "monitor", admin: true });
+    return { events: await this.eventsService.list(user.tenantId, sinceId ? Number(sinceId) || undefined : undefined) };
+  }
+
+  @Get("monitor/live")
+  async monitorLive(@Headers("authorization") authorization: string | undefined) {
+    const user = await this.auth.require(authorization, { feature: "monitor", admin: true });
+    return { carts: this.eventsService.getLiveCarts(user.tenantId) };
+  }
+
+  // El operario manda lo que tiene escaneado (en memoria, no se guarda). Vacio = carrito limpio.
+  @HttpCode(HttpStatus.OK)
+  @Put("live-cart")
+  async setLiveCart(@Headers("authorization") authorization: string | undefined, @Body() dto: LiveCartDto) {
+    const user = await this.auth.require(authorization, { feature: "monitor" });
+    this.eventsService.setLiveCart(user, dto.items);
+    return { ok: true };
+  }
+
+  // ---- Clientes y cuenta corriente ----
+
+  @Get("clients")
+  async listClients(@Headers("authorization") authorization: string | undefined) {
+    const user = await this.auth.require(authorization, { feature: "account" });
+    return this.clientsService.listClients(user);
+  }
+
+  @Post("clients")
+  async createClient(@Headers("authorization") authorization: string | undefined, @Body() dto: CreateMarketClientDto) {
+    const user = await this.auth.require(authorization, { feature: "account" });
+    return this.clientsService.createClient(user, dto);
+  }
+
+  @Delete("clients/:id")
+  async deleteClient(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number) {
+    const user = await this.auth.require(authorization, { feature: "account", admin: true });
+    await this.clientsService.deleteClient(user, id);
+    return { ok: true };
+  }
+
+  @Get("account-entries")
+  async listAccountEntries(@Headers("authorization") authorization: string | undefined, @Query("clientId") clientId?: string) {
+    const user = await this.auth.require(authorization, { feature: "account" });
+    return this.clientsService.listAccountEntries(user, clientId ? Number(clientId) : undefined);
+  }
+
+  @Post("credit-sales")
+  async createCreditSale(@Headers("authorization") authorization: string | undefined, @Body() dto: CreateMarketCreditSaleDto) {
+    const user = await this.auth.require(authorization, { feature: "account" });
+    const result = await this.clientsService.createCreditSale(user, dto);
+    return result.item;
+  }
+
+  @Get("account-payments")
+  async listAccountPayments(@Headers("authorization") authorization: string | undefined) {
+    const user = await this.auth.require(authorization, { feature: "account" });
+    return this.clientsService.listPayments(user);
+  }
+
+  @Post("account-payments")
+  async registerAccountPayment(@Headers("authorization") authorization: string | undefined, @Body() dto: CreateMarketAccountPaymentDto) {
+    const user = await this.auth.require(authorization, { feature: "account" });
+    const result = await this.clientsService.registerPayment(user, dto);
+    return { payment: result.payment, balanceAfter: result.balanceAfter };
+  }
+
+  @Get("account-history")
+  async getAccountHistory(@Headers("authorization") authorization: string | undefined) {
+    const user = await this.auth.require(authorization, { feature: "account", admin: true });
+    return this.clientsService.getHistory(user);
+  }
+
+  // ---- Impresora (QZ Tray) ----
+
+  // QZ Tray pide el certificado como texto plano.
+  @Get("qz-certificate")
+  getQzCertificate(@Res() res: Response) {
+    res.type("text/plain").send(this.printingService.getQzCertificate());
+  }
+
+  @Post("qz-sign")
+  signQzRequest(@Body() dto: SignQzRequestDto) {
+    return this.printingService.signQzRequest(dto.toSign);
+  }
+}

@@ -1,0 +1,113 @@
+import type { MarketFeature } from "./market-plans";
+
+export type MarketRole = "admin" | "operario";
+
+// Usuario ya autenticado: tenantId SIEMPRE sale de la sesion.
+export type MarketUser = {
+  userId: number;
+  username: string;
+  fullName: string | null;
+  role: MarketRole;
+  tenantId: number;
+  tenantSlug: string;
+  tenantName: string;
+  plan: string;
+  features: MarketFeature[];
+};
+
+export type MarketPaymentMethod = "efectivo" | "tarjeta" | "credito";
+
+export type MarketProduct = {
+  id: number;
+  name: string;
+  barcode: string;
+  price: number;
+  stock: number;
+  status: "active" | "inactive";
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type MarketSale = {
+  id: number;
+  totalAmount: number;
+  itemsCount: number;
+  paymentMethod: MarketPaymentMethod;
+  createdAt: string;
+};
+
+// Ganancia estimada = 30% de las ventas (igual que Piloto/Mauro). Cuando haya costos por
+// producto se reemplaza por la ganancia real.
+export const MARKET_PROFIT_MARGIN_RATIO = 0.3;
+
+export type MarketSaleMovementItem = { name: string; quantity: number; unitPrice: number; lineTotal: number };
+
+export type MarketSaleMovement = {
+  id: number;
+  displayNumber: number;
+  createdAt: string;
+  totalAmount: number;
+  paymentMethod: MarketPaymentMethod;
+  userName: string | null;
+  items: MarketSaleMovementItem[];
+};
+
+export type MarketSalesSummary = {
+  date: string;
+  salesCount: number;
+  totalAmount: number;
+  profitAmount: number;
+  profitMarginRatio: number;
+  sales: MarketSaleMovement[];
+  accountPayments: { id: number; clientName: string; amount: number; createdAt: string }[];
+  accountPaymentsAmount: number;
+};
+
+export type MarketClient = {
+  id: number;
+  name: string;
+  phone: string | null;
+  address: string | null;
+  createdAt: string;
+  deletedAt: string | null;
+};
+
+export type MarketAccountEntryItem = { productName: string; quantity: number; unitPrice: number };
+
+export type MarketAccountEntry = {
+  id: number;
+  clientId: number;
+  saleId: number | null;
+  total: number;
+  items: MarketAccountEntryItem[];
+  createdAt: string;
+  closedByPaymentId: number | null;
+  voided: boolean;
+};
+
+export type MarketAccountPayment = {
+  id: number;
+  clientId: number;
+  amount: number;
+  createdAt: string;
+  closedByPaymentId: number | null;
+  voided: boolean;
+};
+
+export type MarketShift = { id: number; name: string; sortOrder: number; active: boolean };
+
+export type MarketShiftSession = {
+  id: number;
+  shiftId: number | null;
+  shiftName: string;
+  userId: number;
+  userName: string;
+  openingCash: number;
+  openedAt: string;
+  closedAt: string | null;
+  countedCash: number | null;
+  expectedCash: number | null;
+  difference: number | null;
+};
+
+export type MarketEvent = { id: number; kind: string; summary: string; userName: string | null; createdAt: string };
