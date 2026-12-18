@@ -43,6 +43,18 @@ export class CrujiController {
     return this.crujiService.getState(request.crujiUser!.id, parsed !== null && Number.isInteger(parsed) ? parsed : null);
   }
 
+  // Mes (18/12/2026): pedidos del mes elegido + total por dia (se pide al entrar a la pestaña).
+  @Get("month")
+  getMonth(@Req() request: WsRequest, @Query("month") month?: string) {
+    return this.crujiService.getMonth(request.crujiUser!.id, String(month ?? ""));
+  }
+
+  // Cuenta corriente (18/12/2026): todos los pedidos de un cliente.
+  @Get("clients/:id/orders")
+  getClientOrders(@Req() request: WsRequest, @Param("id", ParseIntPipe) id: number) {
+    return this.crujiService.getClientOrders(request.crujiUser!.id, id);
+  }
+
   // Registro interno de uso (se ve en la app de Movimientos).
   @CrujiPublic()
   @Post("activity")

@@ -10,10 +10,11 @@ import { TrackCrujiActivityDto } from "./dto/track-cruji-activity.dto";
 // (saas_cruji_meta) y los dispositivos preguntan "cambio algo desde la version N?".
 // El estado que ve la app es acotado: pedidos de los ultimos meses (no todo el
 // historial), clientes con su saldo calculado, productos y repartidores.
-// 18/12/2026 (la app estaba lenta): los pedidos COMPLETOS van desde el 1ro del mes pasado (caja, pedidos,
-// deliveries, cuenta corriente y el detalle de cada dia en Mes). Para el grafico y las semanas de Mes
-// alcanza con el total por dia, que se suma aca y viaja chiquito (DAILY_WINDOW, 6 meses).
-const ORDER_WINDOW = "DATE_SUB(DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-01'), INTERVAL 1 MONTH)";
+// 18/12/2026 (la app estaba lenta): el estado que se refresca en cada cambio lleva SOLO los pedidos que
+// la app usa en el dia: los de hoy (dia comercial), los entregados hoy y los que siguen abiertos (por
+// aceptar, en preparacion, en camino). Los pedidos viejos se piden aparte cuando hacen falta:
+// Mes (getMonth) y el detalle de un cliente de cuenta corriente (getClientOrders).
+const LIGHT_ORDERS = "(o.created_at >= ? OR o.delivered_at >= ? OR o.status IN ('por_aceptar', 'aceptado', 'en_camino'))";
 const DAILY_WINDOW = "DATE_SUB(DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-01'), INTERVAL 5 MONTH)";
 // Dia comercial de Montevideo (UTC-3, corte 5 am) = hora UTC menos 8 horas. Igual que businessDate() de la app.
 const BUSINESS_DAY = "DATE_FORMAT(DATE_SUB(o.created_at, INTERVAL 8 HOUR), '%Y-%m-%d')";
@@ -149,11 +150,13 @@ export class CrujiService {
     await this.ensureRegister(ws);
     const version = await this.getVersion(ws);
     if (since !== null && since === version) return { ok: true, version, unchanged: true, state: null };
-    return { ok: true, version, state: { ...(await this.buildState(ws)), register: await this.registerState(ws) } };
+    const [built, register] = await Promise.all([this.buildState(ws), this.registerState(ws)]);
+    return { ok: true, version, state: { ...built, register } };
   }
 
   private async buildState(ws: number) {
-    const [categories, products, ingredients, couriers, clients, payments, orders, items, mods, stockRows, dailyRows] = await Promise.all([
+    const boundary = this.businessDayStart();
+    const [categories, products, ingredients, couriers, clients, payments, stockRows, orders] = await Promise.all([
       this.databaseService.query<(RowDataPacket & { id: number; name: string })[]>(`SELECT id, name FROM saas_cruji_categories WHERE workspace_id = ? ORDER BY position, id`, [ws]),
       this.databaseService.query<(RowDataPacket & { id: string; category: string; name: string; price: string; cost: string; emoji: string })[]>(
         `SELECT p.id, c.name AS category, p.name, p.price, p.cost, p.emoji
@@ -177,47 +180,13 @@ export class CrujiService {
         `SELECT p.client_id, ${iso("p.paid_at")} AS paid_at, p.amount FROM saas_cruji_client_payments p JOIN saas_cruji_clients c ON c.id = p.client_id WHERE c.workspace_id = ? ORDER BY p.paid_at DESC, p.id DESC`,
         [ws]
       ),
-      this.databaseService.query<(RowDataPacket & Record<string, unknown>)[]>(
-        `SELECT id, number, channel, kind, status, table_no, note, client_name, phone, address, payment, client_id, courier_id, total, cost,
-                ${iso("created_at")} AS created_at, ${iso("delivered_at")} AS delivered_at
-         FROM saas_cruji_orders WHERE workspace_id = ? AND created_at >= ${ORDER_WINDOW} ORDER BY created_at, number`,
-        [ws]
-      ),
-      this.databaseService.query<(RowDataPacket & { id: number; order_id: string; product_id: string | null; name: string; base_name: string | null; price: string; qty: number; note: string | null })[]>(
-        `SELECT i.id, i.order_id, i.product_id, i.name, i.base_name, i.price, i.qty, i.note
-         FROM saas_cruji_order_items i JOIN saas_cruji_orders o ON o.id = i.order_id
-         WHERE o.workspace_id = ? AND o.created_at >= ${ORDER_WINDOW} ORDER BY i.order_id, i.position, i.id`,
-        [ws]
-      ),
-      this.databaseService.query<(RowDataPacket & { item_id: number; kind: string; label: string })[]>(
-        `SELECT m.item_id, m.kind, m.label
-         FROM saas_cruji_order_item_mods m JOIN saas_cruji_order_items i ON i.id = m.item_id JOIN saas_cruji_orders o ON o.id = i.order_id
-         WHERE o.workspace_id = ? AND o.created_at >= ${ORDER_WINDOW} ORDER BY m.id`,
-        [ws]
-      ),
       // Stock de bebidas (01/12/2026): suma de movimientos por producto.
       this.databaseService.query<(RowDataPacket & { product_id: string; qty: string })[]>(
         `SELECT product_id, SUM(delta) AS qty FROM saas_cruji_stock_moves WHERE workspace_id = ? GROUP BY product_id`,
         [ws]
       ),
-      // Mes (18/12/2026): total y ganancia por dia comercial, sin el envio (plata del repartidor), sin anulados
-      // ni pedidos por aceptar. Mismo criterio que la app (localTotal, isSale).
-      this.databaseService.query<(RowDataPacket & { day: string; total: string; profit: string })[]>(
-        `SELECT ${BUSINESS_DAY} AS day,
-                SUM(o.total - COALESCE(s.ship, 0)) AS total,
-                SUM(o.total - COALESCE(s.ship, 0) - o.cost) AS profit
-         FROM saas_cruji_orders o
-         LEFT JOIN (SELECT i.order_id, SUM(i.price * i.qty) AS ship FROM saas_cruji_order_items i
-                    JOIN saas_cruji_orders x ON x.id = i.order_id
-                    WHERE x.workspace_id = ? AND x.created_at >= ${DAILY_WINDOW} AND i.product_id IS NULL AND i.name = 'Costo de envío'
-                    GROUP BY i.order_id) s ON s.order_id = o.id
-         WHERE o.workspace_id = ? AND o.created_at >= ${DAILY_WINDOW} AND o.status NOT IN ('rechazado', 'por_aceptar')
-         GROUP BY day ORDER BY day`,
-        [ws, ws]
-      )
+      this.loadOrders(ws, LIGHT_ORDERS, [boundary, boundary])
     ]);
-    const dailyTotals: Record<string, { total: number; profit: number }> = {};
-    for (const row of dailyRows) dailyTotals[row.day] = { total: Number(row.total), profit: Number(row.profit) };
     const stock: Record<string, number> = {};
     for (const row of stockRows) stock[row.product_id] = Number(row.qty);
 
@@ -225,33 +194,9 @@ export class CrujiService {
     for (const row of ingredients) ingredientsByProduct.set(row.product_id, [...(ingredientsByProduct.get(row.product_id) ?? []), row.name]);
     const paymentsByClient = new Map<number, { date: string; amount: number }[]>();
     for (const row of payments) paymentsByClient.set(row.client_id, [...(paymentsByClient.get(row.client_id) ?? []), { date: row.paid_at, amount: Number(row.amount) }]);
-    const modsByItem = new Map<number, { extras: string[]; removed: string[] }>();
-    for (const row of mods) {
-      const entry = modsByItem.get(row.item_id) ?? { extras: [], removed: [] };
-      (row.kind === "extra" ? entry.extras : entry.removed).push(row.label);
-      modsByItem.set(row.item_id, entry);
-    }
-    const linesByOrder = new Map<string, unknown[]>();
-    for (const row of items) {
-      const entry = modsByItem.get(row.id);
-      linesByOrder.set(row.order_id, [
-        ...(linesByOrder.get(row.order_id) ?? []),
-        {
-          productId: row.product_id ?? "",
-          name: row.name,
-          baseName: row.base_name ?? undefined,
-          note: row.note ?? undefined,
-          price: Number(row.price),
-          qty: row.qty,
-          extras: entry?.extras ?? [],
-          removed: entry?.removed ?? []
-        }
-      ]);
-    }
 
     return {
       stock,
-      dailyTotals,
       categories: categories.map((row) => row.name),
       products: products.map((row) => ({
         id: row.id,
@@ -271,33 +216,120 @@ export class CrujiService {
         balance: Number(row.balance),
         payments: paymentsByClient.get(row.id) ?? []
       })),
-      orders: orders.map((row) => ({
-        id: row.id,
-        number: row.number,
-        channel: row.channel,
-        kind: row.kind,
-        status: row.status,
-        table: row.table_no ?? null,
-        lines: linesByOrder.get(String(row.id)) ?? [],
-        note: row.note,
-        clientName: row.client_name,
-        phone: row.phone,
-        address: row.address,
-        payment: row.payment,
-        clientId: row.client_id ?? null,
-        courierId: row.courier_id ?? null,
-        total: Number(row.total),
-        cost: Number(row.cost),
-        createdAt: row.created_at,
-        deliveredAt: row.delivered_at ?? null
-      }))
+      orders
     };
+  }
+
+  // Pedidos completos (con renglones y extras) que cumplen `where` (sobre el alias "o"). Lo usan el estado
+  // liviano, Mes y el detalle de un cliente.
+  private async loadOrders(ws: number, where: string, params: (string | number)[], limit = 5000) {
+    const [orders, items, mods] = await Promise.all([
+      this.databaseService.query<(RowDataPacket & Record<string, unknown>)[]>(
+        `SELECT o.id, o.number, o.channel, o.kind, o.status, o.table_no, o.note, o.client_name, o.phone, o.address, o.payment, o.client_id, o.courier_id, o.total, o.cost,
+                ${iso("o.created_at")} AS created_at, ${iso("o.delivered_at")} AS delivered_at
+         FROM saas_cruji_orders o WHERE o.workspace_id = ? AND ${where} ORDER BY o.created_at, o.number LIMIT ${limit}`,
+        [ws, ...params]
+      ),
+      this.databaseService.query<(RowDataPacket & { id: number; order_id: string; product_id: string | null; name: string; base_name: string | null; price: string; qty: number; note: string | null })[]>(
+        `SELECT i.id, i.order_id, i.product_id, i.name, i.base_name, i.price, i.qty, i.note
+         FROM saas_cruji_order_items i JOIN saas_cruji_orders o ON o.id = i.order_id
+         WHERE o.workspace_id = ? AND ${where} ORDER BY i.order_id, i.position, i.id`,
+        [ws, ...params]
+      ),
+      this.databaseService.query<(RowDataPacket & { item_id: number; kind: string; label: string })[]>(
+        `SELECT m.item_id, m.kind, m.label
+         FROM saas_cruji_order_item_mods m JOIN saas_cruji_order_items i ON i.id = m.item_id JOIN saas_cruji_orders o ON o.id = i.order_id
+         WHERE o.workspace_id = ? AND ${where} ORDER BY m.id`,
+        [ws, ...params]
+      )
+    ]);
+    const modsByItem = new Map<number, { extras: string[]; removed: string[] }>();
+    for (const row of mods) {
+      const entry = modsByItem.get(row.item_id) ?? { extras: [], removed: [] };
+      (row.kind === "extra" ? entry.extras : entry.removed).push(row.label);
+      modsByItem.set(row.item_id, entry);
+    }
+    const linesByOrder = new Map<string, unknown[]>();
+    for (const row of items) {
+      const entry = modsByItem.get(row.id);
+      const list = linesByOrder.get(row.order_id) ?? [];
+      list.push({
+        productId: row.product_id ?? "",
+        name: row.name,
+        baseName: row.base_name ?? undefined,
+        note: row.note ?? undefined,
+        price: Number(row.price),
+        qty: row.qty,
+        extras: entry?.extras ?? [],
+        removed: entry?.removed ?? []
+      });
+      linesByOrder.set(row.order_id, list);
+    }
+    return orders.map((row) => ({
+      id: row.id,
+      number: row.number,
+      channel: row.channel,
+      kind: row.kind,
+      status: row.status,
+      table: row.table_no ?? null,
+      lines: linesByOrder.get(String(row.id)) ?? [],
+      note: row.note,
+      clientName: row.client_name,
+      phone: row.phone,
+      address: row.address,
+      payment: row.payment,
+      clientId: row.client_id ?? null,
+      courierId: row.courier_id ?? null,
+      total: Number(row.total),
+      cost: Number(row.cost),
+      createdAt: row.created_at,
+      deliveredAt: row.delivered_at ?? null
+    }));
+  }
+
+  // Mes (18/12/2026): se pide al entrar a la pestaña. Trae los pedidos completos del mes elegido (dia
+  // comercial: del 1ro 05:00 de Montevideo = 08:00 UTC) y el total por dia de 6 meses para el grafico.
+  async getMonth(ws: number, month: string) {
+    const match = /^(\d{4})-(\d{2})$/.exec(month);
+    if (!match) throw new BadRequestException("El mes debe ser AAAA-MM.");
+    const year = Number(match[1]);
+    const monthIndex = Number(match[2]) - 1;
+    if (monthIndex < 0 || monthIndex > 11) throw new BadRequestException("Mes inválido.");
+    const toSql = (date: Date) => date.toISOString().slice(0, 19).replace("T", " ");
+    const start = toSql(new Date(Date.UTC(year, monthIndex, 1, 8, 0, 0)));
+    const end = toSql(new Date(Date.UTC(year, monthIndex + 1, 1, 8, 0, 0)));
+    const [orders, dailyRows] = await Promise.all([
+      this.loadOrders(ws, "o.created_at >= ? AND o.created_at < ?", [start, end]),
+      // Total y ganancia por dia comercial, sin el envio (plata del repartidor), sin anulados ni por aceptar.
+      this.databaseService.query<(RowDataPacket & { day: string; total: string; profit: string })[]>(
+        `SELECT ${BUSINESS_DAY} AS day,
+                SUM(o.total - COALESCE(s.ship, 0)) AS total,
+                SUM(o.total - COALESCE(s.ship, 0) - o.cost) AS profit
+         FROM saas_cruji_orders o
+         LEFT JOIN (SELECT i.order_id, SUM(i.price * i.qty) AS ship FROM saas_cruji_order_items i
+                    JOIN saas_cruji_orders x ON x.id = i.order_id
+                    WHERE x.workspace_id = ? AND x.created_at >= LEAST(?, ${DAILY_WINDOW}) AND i.product_id IS NULL AND i.name = 'Costo de envío'
+                    GROUP BY i.order_id) s ON s.order_id = o.id
+         WHERE o.workspace_id = ? AND o.created_at >= LEAST(?, ${DAILY_WINDOW}) AND o.status NOT IN ('rechazado', 'por_aceptar')
+         GROUP BY day ORDER BY day`,
+        [ws, start, ws, start]
+      )
+    ]);
+    const dailyTotals: Record<string, { total: number; profit: number }> = {};
+    for (const row of dailyRows) dailyTotals[row.day] = { total: Number(row.total), profit: Number(row.profit) };
+    return { ok: true, month, orders, dailyTotals };
+  }
+
+  // Cuenta corriente (18/12/2026): todos los pedidos de un cliente, para su detalle y su estado de cuenta.
+  async getClientOrders(ws: number, clientId: number) {
+    const orders = await this.loadOrders(ws, "o.client_id = ?", [clientId], 1000);
+    return { ok: true, orders };
   }
 
   // Todas las escrituras devuelven el estado fresco (acotado) para que la pantalla se actualice.
   private async fresh(ws: number): Promise<CrujiStateResponse> {
-    const version = await this.getVersion(ws);
-    return { ok: true, version, state: { ...(await this.buildState(ws)), register: await this.registerState(ws) } };
+    const [version, built, register] = await Promise.all([this.getVersion(ws), this.buildState(ws), this.registerState(ws)]);
+    return { ok: true, version, state: { ...built, register } };
   }
 
   // ---------------- Pedidos ----------------
