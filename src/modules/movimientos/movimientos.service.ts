@@ -343,6 +343,7 @@ export class MovimientosService {
       { key: "piloto", label: "Piloto" },
       { key: "gaby", label: "Gaby" },
       { key: "eme", label: "Eme" },
+      { key: "cruji", label: "Cruji Pollo" },
       { key: "menu", label: "Menú (pedidos por link)" },
       { key: "agro", label: "Agro" },
       { key: "distribuidora", label: "Distribuidora" },
@@ -384,6 +385,7 @@ export class MovimientosService {
   private async summaryExtras(key: string, dayLabel?: string): Promise<Partial<MovimientosAppSummary>> {
     if (key === "logiclab") return this.logiclabNumbers(dayLabel);
     if (key === "menu") return this.menuNumbers(dayLabel);
+    if (key === "cruji") return this.crujiNumbers(dayLabel);
     if (key !== "qq" && key !== "ropa") return {};
     const [visitStats, referrals] = await Promise.all([
       this.countVisits(key === "qq" ? "saas_qq_audit_log" : "saas_ropa_audit_log", dayLabel),
@@ -429,6 +431,10 @@ export class MovimientosService {
     // El tercer dato filtra lo que no cuenta (mismo criterio que el detalle).
     const sources: Record<string, Array<[string, string, string?]>> = {
       eme: [["saas_eme_orders", "created_at"]],
+      cruji: [
+        ["saas_cruji_orders", "created_at"],
+        ["saas_cruji_activity_log", "occurred_at", "event IN ('login', 'accion')"]
+      ],
       menu: [["saas_menu_events", "occurred_at"]],
       camiones: [
         ["saas_camiones_trips", "created_at"],
@@ -682,6 +688,8 @@ export class MovimientosService {
         return this.detailReservas(dayLabel, client);
       case "eme":
         return this.detailEme(dayLabel);
+      case "cruji":
+        return this.detailCruji(dayLabel);
       case "menu":
         return this.detailMenu(dayLabel);
       case "piloto":
@@ -983,6 +991,69 @@ export class MovimientosService {
     });
     // Lo mas nuevo arriba.
     return people.reverse();
+  }
+
+  // Cruji Pollo (17/12/2026): lo que hacen los operarios. Pedidos (venta / anulado / entregado) y lo que
+  // marcan en el sistema (ingresos, cambios de estado, ediciones). Lo mas nuevo arriba. Las visitas que
+  // entraron con ?yo=1 salen como [Nosotros].
+  private async detailCruji(dayLabel?: string): Promise<MovimientosDetailItem[]> {
+    const { start, end } = dayRangeUtc(dayLabel);
+    const orders = await this.databaseService.query<
+      (RowDataPacket & { t: string; delivered: string | null; number: number; client_name: string | null; kind: string; status: string; payment: string; channel: string; total: string })[]
+    >(
+      `SELECT DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS t, DATE_FORMAT(delivered_at, '%Y-%m-%dT%H:%i:%s') AS delivered,
+              number, client_name, kind, status, payment, channel, total
+       FROM saas_cruji_orders WHERE (created_at >= ? AND created_at < ?) OR (delivered_at >= ? AND delivered_at < ?)`,
+      [start, end, start, end]
+    );
+    const kinds: Record<string, string> = { delivery: "Delivery", retiro: "Retira en local", salon: "Salón" };
+    const payments: Record<string, string> = { efectivo: "Efectivo", tarjeta: "POS", cuenta: "Cuenta corriente", transferencia: "Transferencia" };
+    const money = (value: string) => "$ " + Math.round(Number(value)).toLocaleString("es-UY");
+    const from = start.replace(" ", "T").slice(0, 19);
+    const to = end.replace(" ", "T").slice(0, 19);
+    const inDay = (raw: string | null) => !!raw && raw >= from && raw < to;
+    const out: Array<{ t: string; item: MovimientosDetailItem }> = [];
+    for (const row of orders) {
+      const who = [`Pedido #${row.number}`, row.client_name || ""].filter(Boolean).join(" · ");
+      if (inDay(row.t)) {
+        const rejected = row.status === "rechazado";
+        out.push({
+          t: row.t,
+          item: {
+            time: formatMontevideoTime(row.t),
+            label: rejected ? "Anulado" : row.status === "por_aceptar" ? "Pedido de la web (por aceptar)" : "Venta",
+            detail: [who, money(row.total), payments[row.payment] ?? row.payment, kinds[row.kind] ?? row.kind, row.channel === "web" ? "Web" : ""].filter(Boolean).join(" · "),
+            ...(rejected ? { kind: "accion" as const } : {})
+          }
+        });
+      }
+      if (row.delivered && inDay(row.delivered)) {
+        out.push({ t: row.delivered, item: { time: formatMontevideoTime(row.delivered), label: "Entregado", detail: [who, money(row.total)].join(" · ") } });
+      }
+    }
+    const activity = await this.databaseService.query<(RowDataPacket & { t: string; visitor_id: string; event: string; detail: string | null })[]>(
+      `SELECT DATE_FORMAT(occurred_at, '%Y-%m-%dT%H:%i:%s') AS t, visitor_id, event, detail FROM saas_cruji_activity_log
+       WHERE occurred_at >= ? AND occurred_at < ? AND event IN ('login', 'logout', 'accion')`,
+      [start, end]
+    );
+    for (const row of activity) {
+      const mine = row.visitor_id.startsWith("yo-");
+      const label = row.event === "login" ? "Ingresó al sistema" : row.event === "logout" ? "Salió del sistema" : "Acción";
+      out.push({ t: row.t, item: { time: formatMontevideoTime(row.t), label, detail: [row.detail || "", mine ? "[Nosotros]" : ""].filter(Boolean).join(" · "), kind: "accion" } });
+    }
+    return out.sort((a, b) => b.t.localeCompare(a.t)).map((entry) => entry.item);
+  }
+
+  // Numeritos de la portada de Cruji: ventas, entregados y anulados del dia.
+  private async crujiNumbers(dayLabel?: string): Promise<Partial<MovimientosAppSummary>> {
+    const { start, end } = dayRangeUtc(dayLabel);
+    const rows = await this.databaseService.query<(RowDataPacket & { sales: string | null; rejected: string | null; delivered: string | null })[]>(
+      `SELECT SUM(status <> 'rechazado' AND status <> 'por_aceptar') AS sales, SUM(status = 'rechazado') AS rejected, SUM(status = 'entregado') AS delivered
+       FROM saas_cruji_orders WHERE created_at >= ? AND created_at < ?`,
+      [start, end]
+    );
+    const row = rows[0];
+    return { stats: [{ label: "ventas", value: Number(row?.sales ?? 0) }, { label: "entregados", value: Number(row?.delivered ?? 0) }, { label: "anulados", value: Number(row?.rejected ?? 0) }] };
   }
 
   private async detailEme(dayLabel?: string): Promise<MovimientosDetailItem[]> {
