@@ -115,12 +115,12 @@ export class MarketController {
     return this.marketService.createSale(user, dto);
   }
 
-  // ---- Panel de control (todos; la ganancia solo la ve el administrador) y Mes (solo administrador) ----
+  // ---- Panel de control (todos; 18/12/2026 pedido explicito: la ganancia la ve tambien el operario) y Mes (solo administrador) ----
 
   @Get("sales/summary")
   async getSalesSummary(@Headers("authorization") authorization: string | undefined, @Query("date") date?: string) {
     const user = await this.auth.require(authorization, { feature: "panel" });
-    const summary = await this.marketService.getSalesSummary(user.tenantId, date, user.role === "admin");
+    const summary = await this.marketService.getSalesSummary(user.tenantId, date, true);
     // Las cajas son del dia de hoy: si se mira otra fecha no se muestran.
     const cashBoxes = date ? [] : await this.shiftsService.panelBoxes(user);
     return { ...summary, cashBoxes };
