@@ -6,6 +6,7 @@ import { CreateMarketProductDto } from "./dto/create-market-product.dto";
 import { CreateMarketSaleDto } from "./dto/create-market-sale.dto";
 import { LiveCartDto } from "./dto/live-cart.dto";
 import { LoginMarketUserDto } from "./dto/login-market-user.dto";
+import { OperatorLoginDto } from "./dto/market-device.dto";
 import { CloseShiftDto, OpenShiftDto, SaveShiftsDto } from "./dto/shifts.dto";
 import { SignQzRequestDto } from "./dto/sign-qz-request.dto";
 import { UpdateMarketProductDto } from "./dto/update-market-product.dto";
@@ -37,6 +38,25 @@ export class MarketController {
   async login(@Body() dto: LoginMarketUserDto) {
     const result = await this.auth.login(dto);
     await this.eventsService.log(result.user, "login", `Inició sesión (${result.user.role})`);
+    return result;
+  }
+
+  // Equipo vinculado (18/12/2026): el administrador, con su sesion, deja una llave en la tablet...
+  @HttpCode(HttpStatus.OK)
+  @Post("auth/device")
+  async linkDevice(@Headers("authorization") authorization: string | undefined) {
+    const admin = await this.auth.require(authorization, { admin: true });
+    const deviceKey = await this.auth.createDevice(admin);
+    await this.eventsService.log(admin, "login", "Vinculó un equipo para entrar como operario");
+    return { deviceKey };
+  }
+
+  // ...y con esa llave el equipo abre sesion de operario SIN clave (solo de ese comercio).
+  @HttpCode(HttpStatus.OK)
+  @Post("auth/operator")
+  async operatorLogin(@Body() dto: OperatorLoginDto) {
+    const result = await this.auth.loginOperatorWithDevice(dto.deviceKey);
+    await this.eventsService.log(result.user, "login", "Entró como operario");
     return result;
   }
 

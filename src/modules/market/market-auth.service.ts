@@ -1,6 +1,6 @@
 import { ForbiddenException, Injectable, UnauthorizedException } from "@nestjs/common";
-import { compare } from "bcryptjs";
-import { randomBytes } from "node:crypto";
+import { compare, hash } from "bcryptjs";
+import { createHash, randomBytes } from "node:crypto";
 import { RowDataPacket } from "mysql2";
 import { DatabaseService } from "../../shared/database/database.service";
 import { LoginMarketUserDto } from "./dto/login-market-user.dto";
@@ -42,6 +42,55 @@ export class MarketAuthService {
       throw new UnauthorizedException("Usuario o contraseña incorrectos");
     }
 
+    const token = randomBytes(32).toString("hex");
+    const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000);
+    await this.databaseService.execute(`INSERT INTO saas_market_sessions (user_id, token, expires_at) VALUES (?, ?, ?)`, [row.id, token, expiresAt]);
+    return { user: this.mapUser(row), token };
+  }
+
+  // Equipo vinculado (18/12/2026): el administrador, ya autenticado con su clave, deja una llave en
+  // la tablet. La llave solo sirve para abrir sesion de OPERARIO de ese comercio (sin clave).
+  async createDevice(admin: MarketUser, label?: string): Promise<string> {
+    const deviceKey = randomBytes(32).toString("hex");
+    await this.databaseService.execute(`INSERT INTO saas_market_devices (tenant_id, key_hash, label, created_by_user_id) VALUES (?, ?, ?, ?)`, [
+      admin.tenantId,
+      hashDeviceKey(deviceKey),
+      label?.slice(0, 80) || null,
+      admin.userId
+    ]);
+    return deviceKey;
+  }
+
+  async loginOperatorWithDevice(deviceKey: string): Promise<{ user: MarketUser; token: string }> {
+    const devices = await this.databaseService.query<(RowDataPacket & { id: number; tenant_id: number; tenant_slug: string; tenant_active: number })[]>(
+      `SELECT d.id, d.tenant_id, t.slug AS tenant_slug, t.active AS tenant_active
+       FROM saas_market_devices d JOIN saas_market_tenants t ON t.id = d.tenant_id
+       WHERE d.key_hash = ? AND d.revoked = 0 LIMIT 1`,
+      [hashDeviceKey(deviceKey)]
+    );
+    const device = devices[0];
+    if (!device || !device.tenant_active) throw new UnauthorizedException("Este equipo ya no está vinculado. Entrá con tu usuario y contraseña.");
+
+    let rows = await this.databaseService.query<UserRow[]>(
+      `SELECT ${USER_FIELDS} ${USER_FROM} WHERE u.tenant_id = ? AND u.role = 'operario' AND u.active = 1 ORDER BY u.id LIMIT 1`,
+      [device.tenant_id]
+    );
+    if (!rows[0]) {
+      // Usuario de operario del comercio: su clave es al azar y nadie la conoce (solo entra por el equipo vinculado).
+      const passwordHash = await hash(randomBytes(24).toString("hex"), 10);
+      await this.databaseService.execute(
+        `INSERT INTO saas_market_users (tenant_id, username, password_hash, full_name, role) VALUES (?, ?, ?, 'Operario', 'operario')`,
+        [device.tenant_id, `${device.tenant_slug}-operario`, passwordHash]
+      );
+      rows = await this.databaseService.query<UserRow[]>(
+        `SELECT ${USER_FIELDS} ${USER_FROM} WHERE u.tenant_id = ? AND u.role = 'operario' AND u.active = 1 ORDER BY u.id LIMIT 1`,
+        [device.tenant_id]
+      );
+    }
+    const row = rows[0];
+    if (!row) throw new UnauthorizedException("No se pudo abrir la sesión de operario.");
+
+    await this.databaseService.execute(`UPDATE saas_market_devices SET last_used_at = NOW() WHERE id = ?`, [device.id]);
     const token = randomBytes(32).toString("hex");
     const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000);
     await this.databaseService.execute(`INSERT INTO saas_market_sessions (user_id, token, expires_at) VALUES (?, ?, ?)`, [row.id, token, expiresAt]);
@@ -95,6 +144,10 @@ export class MarketAuthService {
       features: featuresForPlan(row.tenant_plan)
     };
   }
+}
+
+function hashDeviceKey(deviceKey: string): string {
+  return createHash("sha256").update(deviceKey).digest("hex");
 }
 
 export function extractBearerToken(authorization: string | undefined): string | undefined {
