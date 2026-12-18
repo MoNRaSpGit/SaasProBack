@@ -293,3 +293,11 @@ export class CrujiLoginDto {
   @MaxLength(72)
   password!: string;
 }
+
+// Cambiar el nombre de un repartidor (18/12/2026).
+export class CrujiCourierDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(40)
+  name!: string;
+}

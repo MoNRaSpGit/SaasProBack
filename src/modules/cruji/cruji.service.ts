@@ -688,6 +688,19 @@ export class CrujiService {
     return this.fresh(ws);
   }
 
+  // Repartidores (18/12/2026): solo se cambia el nombre; el pedido sigue ligado por id.
+  async renameCourier(ws: number, id: number, name: string): Promise<CrujiStateResponse> {
+    const clean = name.trim();
+    if (!clean) throw new BadRequestException("Poné un nombre.");
+    const result = await this.databaseService.execute<ResultSetHeader>(
+      `UPDATE saas_cruji_couriers SET name = ? WHERE id = ? AND workspace_id = ? AND active = 1`,
+      [clean, id, ws]
+    );
+    if (!result.affectedRows) throw new BadRequestException("Ese repartidor no existe.");
+    await this.bump(ws);
+    return this.fresh(ws);
+  }
+
   // Cierre manual: cierra el turno y abre uno nuevo vacio desde ahora.
   async closeRegister(ws: number): Promise<CrujiStateResponse> {
     await this.ensureRegister(ws);

@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Headers, Param, ParseIntPipe, Patch, Post, Put, Query, Req, UseGuards } from "@nestjs/common";
 import type { Request } from "express";
 import { bearerToken, CrujiAuthGuard, CrujiAuthService, CrujiPublic, type CrujiUser } from "./cruji-auth.service";
-import { AddCrujiCategoryDto, CreateCrujiClientDto, CreateCrujiOrderDto, CreateCrujiWebOrderDto, EditCrujiOrderDto, CrujiLoginDto, CrujiExpenseDto, CrujiOpeningDto, CrujiPaymentDto, CrujiStockDto, PatchCrujiOrderDto, SaveCrujiProductDto } from "./dto/cruji.dto";
+import { AddCrujiCategoryDto, CreateCrujiClientDto, CreateCrujiOrderDto, CreateCrujiWebOrderDto, EditCrujiOrderDto, CrujiCourierDto, CrujiLoginDto, CrujiExpenseDto, CrujiOpeningDto, CrujiPaymentDto, CrujiStockDto, PatchCrujiOrderDto, SaveCrujiProductDto } from "./dto/cruji.dto";
 import { TrackCrujiActivityDto } from "./dto/track-cruji-activity.dto";
 import { CrujiService } from "./cruji.service";
 
@@ -124,6 +124,12 @@ export class CrujiController {
   @Put("stock/:productId")
   setStock(@Req() request: WsRequest, @Param("productId") productId: string, @Body() dto: CrujiStockDto) {
     return this.crujiService.setStock(request.crujiUser!.id, productId, dto.qty);
+  }
+
+  // Repartidores (18/12/2026): cambiar el nombre.
+  @Put("couriers/:id")
+  renameCourier(@Req() request: WsRequest, @Param("id", ParseIntPipe) id: number, @Body() dto: CrujiCourierDto) {
+    return this.crujiService.renameCourier(request.crujiUser!.id, id, dto.name);
   }
 
   // Editar los productos de un pedido (20/11/2026).
