@@ -10,7 +10,13 @@ import { TrackCrujiActivityDto } from "./dto/track-cruji-activity.dto";
 // (saas_cruji_meta) y los dispositivos preguntan "cambio algo desde la version N?".
 // El estado que ve la app es acotado: pedidos de los ultimos meses (no todo el
 // historial), clientes con su saldo calculado, productos y repartidores.
-const ORDER_WINDOW = "DATE_SUB(DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-01'), INTERVAL 5 MONTH)"; // desde el 1ro de hace 5 meses (11/12/2026: el grafico de Mes muestra 6 meses)
+// 18/12/2026 (la app estaba lenta): los pedidos COMPLETOS van desde el 1ro del mes pasado (caja, pedidos,
+// deliveries, cuenta corriente y el detalle de cada dia en Mes). Para el grafico y las semanas de Mes
+// alcanza con el total por dia, que se suma aca y viaja chiquito (DAILY_WINDOW, 6 meses).
+const ORDER_WINDOW = "DATE_SUB(DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-01'), INTERVAL 1 MONTH)";
+const DAILY_WINDOW = "DATE_SUB(DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-01'), INTERVAL 5 MONTH)";
+// Dia comercial de Montevideo (UTC-3, corte 5 am) = hora UTC menos 8 horas. Igual que businessDate() de la app.
+const BUSINESS_DAY = "DATE_FORMAT(DATE_SUB(o.created_at, INTERVAL 8 HOUR), '%Y-%m-%d')";
 
 const iso = (column: string) => `DATE_FORMAT(${column}, '%Y-%m-%dT%H:%i:%sZ')`;
 
@@ -147,7 +153,7 @@ export class CrujiService {
   }
 
   private async buildState(ws: number) {
-    const [categories, products, ingredients, couriers, clients, payments, orders, items, mods, stockRows] = await Promise.all([
+    const [categories, products, ingredients, couriers, clients, payments, orders, items, mods, stockRows, dailyRows] = await Promise.all([
       this.databaseService.query<(RowDataPacket & { id: number; name: string })[]>(`SELECT id, name FROM saas_cruji_categories WHERE workspace_id = ? ORDER BY position, id`, [ws]),
       this.databaseService.query<(RowDataPacket & { id: string; category: string; name: string; price: string; cost: string; emoji: string })[]>(
         `SELECT p.id, c.name AS category, p.name, p.price, p.cost, p.emoji
@@ -193,8 +199,25 @@ export class CrujiService {
       this.databaseService.query<(RowDataPacket & { product_id: string; qty: string })[]>(
         `SELECT product_id, SUM(delta) AS qty FROM saas_cruji_stock_moves WHERE workspace_id = ? GROUP BY product_id`,
         [ws]
+      ),
+      // Mes (18/12/2026): total y ganancia por dia comercial, sin el envio (plata del repartidor), sin anulados
+      // ni pedidos por aceptar. Mismo criterio que la app (localTotal, isSale).
+      this.databaseService.query<(RowDataPacket & { day: string; total: string; profit: string })[]>(
+        `SELECT ${BUSINESS_DAY} AS day,
+                SUM(o.total - COALESCE(s.ship, 0)) AS total,
+                SUM(o.total - COALESCE(s.ship, 0) - o.cost) AS profit
+         FROM saas_cruji_orders o
+         LEFT JOIN (SELECT i.order_id, SUM(i.price * i.qty) AS ship FROM saas_cruji_order_items i
+                    JOIN saas_cruji_orders x ON x.id = i.order_id
+                    WHERE x.workspace_id = ? AND x.created_at >= ${DAILY_WINDOW} AND i.product_id IS NULL AND i.name = 'Costo de envío'
+                    GROUP BY i.order_id) s ON s.order_id = o.id
+         WHERE o.workspace_id = ? AND o.created_at >= ${DAILY_WINDOW} AND o.status NOT IN ('rechazado', 'por_aceptar')
+         GROUP BY day ORDER BY day`,
+        [ws, ws]
       )
     ]);
+    const dailyTotals: Record<string, { total: number; profit: number }> = {};
+    for (const row of dailyRows) dailyTotals[row.day] = { total: Number(row.total), profit: Number(row.profit) };
     const stock: Record<string, number> = {};
     for (const row of stockRows) stock[row.product_id] = Number(row.qty);
 
@@ -228,6 +251,7 @@ export class CrujiService {
 
     return {
       stock,
+      dailyTotals,
       categories: categories.map((row) => row.name),
       products: products.map((row) => ({
         id: row.id,
