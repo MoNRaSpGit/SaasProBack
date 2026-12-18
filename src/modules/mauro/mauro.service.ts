@@ -126,9 +126,11 @@ export class MauroService {
     const { item: existing } = await this.getProductOrThrow(productId);
     const nextName = dto.name?.trim() || existing.name;
     const nextPrice = dto.price ?? existing.price;
-    await this.databaseService.execute<ResultSetHeader>(`UPDATE saas_mauro_products SET name = ?, price = ? WHERE id = ?`, [
+    const nextStock = dto.stock ?? existing.stock;
+    await this.databaseService.execute<ResultSetHeader>(`UPDATE saas_mauro_products SET name = ?, price = ?, stock = ? WHERE id = ?`, [
       nextName,
       nextPrice,
+      nextStock,
       productId
     ]);
     return this.getProductOrThrow(productId);

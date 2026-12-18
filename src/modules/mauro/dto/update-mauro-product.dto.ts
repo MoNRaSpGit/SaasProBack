@@ -12,4 +12,10 @@ export class UpdateMauroProductDto {
   @Min(0.01)
   @Max(10000000)
   price?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(10000000)
+  stock?: number;
 }
