@@ -56,8 +56,9 @@ export type MarketSalesSummary = {
   date: string;
   salesCount: number;
   totalAmount: number;
-  profitAmount: number;
-  profitMarginRatio: number;
+  // null = el usuario no puede ver la ganancia (operario): el servidor ni la manda.
+  profitAmount: number | null;
+  profitMarginRatio: number | null;
   sales: MarketSaleMovement[];
   accountPayments: { id: number; clientName: string; amount: number; createdAt: string }[];
   accountPaymentsAmount: number;

@@ -194,7 +194,8 @@ export class MarketService {
   }
 
   // Panel de control: ventas del dia, ganancia estimada y detalle de cada venta. Sin `date` es hoy (Montevideo).
-  async getSalesSummary(tenantId: number, dateLabel?: string): Promise<MarketSalesSummary> {
+  // canSeeProfit=false (operario): la ganancia NO se calcula ni se manda (queda null).
+  async getSalesSummary(tenantId: number, dateLabel?: string, canSeeProfit = false): Promise<MarketSalesSummary> {
     const date = dateLabel || getTodayDateLabel();
     const { startIso, endIso } = buildDayRangeUtc(date);
 
@@ -256,8 +257,8 @@ export class MarketService {
       date,
       salesCount: sales.length,
       totalAmount,
-      profitAmount: Math.round(totalAmount * MARKET_PROFIT_MARGIN_RATIO * 100) / 100,
-      profitMarginRatio: MARKET_PROFIT_MARGIN_RATIO,
+      profitAmount: canSeeProfit ? Math.round(totalAmount * MARKET_PROFIT_MARGIN_RATIO * 100) / 100 : null,
+      profitMarginRatio: canSeeProfit ? MARKET_PROFIT_MARGIN_RATIO : null,
       sales,
       accountPayments,
       accountPaymentsAmount: accountPayments.reduce((sum, payment) => sum + Math.round(payment.amount * 100), 0) / 100

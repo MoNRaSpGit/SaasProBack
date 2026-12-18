@@ -95,12 +95,12 @@ export class MarketController {
     return this.marketService.createSale(user, dto);
   }
 
-  // ---- Panel de control y Mes (solo administrador) ----
+  // ---- Panel de control (todos; la ganancia solo la ve el administrador) y Mes (solo administrador) ----
 
   @Get("sales/summary")
   async getSalesSummary(@Headers("authorization") authorization: string | undefined, @Query("date") date?: string) {
-    const user = await this.auth.require(authorization, { feature: "panel", admin: true });
-    return this.marketService.getSalesSummary(user.tenantId, date);
+    const user = await this.auth.require(authorization, { feature: "panel" });
+    return this.marketService.getSalesSummary(user.tenantId, date, user.role === "admin");
   }
 
   @Get("report/month")

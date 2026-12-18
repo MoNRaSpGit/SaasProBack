@@ -39,8 +39,9 @@ Idempotente. Las claves NO se guardan en el repo. El login no distingue mayúscu
 ## Roles y planes
 
 - Roles: `admin` (dueño) y `operario` (empleado de mostrador).
-  - operario: Productos (escáner), Stock, Clientes (cuenta corriente), abrir/cerrar SU turno.
-  - admin: todo lo anterior + Panel de control, Mes, Turnos y caja, Monitoreo, borrar clientes.
+  - operario: Productos (escáner), Stock, Clientes (cuenta corriente), Panel de control **sin la ganancia**
+    (el servidor manda `profitAmount: null`; la app muestra "•••"), abrir/cerrar SU turno.
+  - admin: todo lo anterior + ganancia, Mes, Turnos y caja, Monitoreo, borrar clientes.
 - Planes: hoy solo `full` (`market-plans.ts`). Los planes chicos se arman sacando funciones de
   `MARKET_PLANS`. El **backend verifica el plan y el rol en cada endpoint** (`auth.require(...)`);
   la app además esconde pestañas, pero eso no es seguridad.
