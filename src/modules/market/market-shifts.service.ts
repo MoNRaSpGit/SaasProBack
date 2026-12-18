@@ -5,7 +5,7 @@ import { CloseShiftDto, OpenShiftDto, SaveShiftsDto } from "./dto/shifts.dto";
 import { MarketEventsService } from "./market-events.service";
 import { tenantTable } from "./market-schema";
 import { buildDayRangeUtc, getTodayDateLabel } from "./market.dateUtils";
-import type { MarketShift, MarketShiftSession, MarketUser } from "./market.types";
+import type { MarketCashBox, MarketShift, MarketShiftSession, MarketUser } from "./market.types";
 
 type ShiftRow = RowDataPacket & { id: number; name: string; sort_order: number; active: number };
 type SessionRow = RowDataPacket & {
@@ -160,6 +160,39 @@ export class MarketShiftsService {
       });
     }
     return { date, sessions };
+  }
+
+  // Cajas para el Panel de control (18/12/2026): por turno, caja inicial + ventas en efectivo + cobros de
+  // cuenta = lo que deberia haber en la caja. El administrador ve todos los turnos del dia; el operario
+  // solo el suyo (el abierto). Sin turnos configurados no hay cajas.
+  async panelBoxes(user: MarketUser): Promise<MarketCashBox[]> {
+    if (!user.features.includes("shifts")) return [];
+    let sessions: MarketShiftSession[];
+    if (user.role === "admin") {
+      sessions = (await this.listSessionsForDay(user.tenantId)).sessions;
+    } else {
+      const current = await this.getCurrentSession(user);
+      sessions = current ? [current] : [];
+    }
+    const boxes: MarketCashBox[] = [];
+    for (const session of sessions) {
+      const totals = await this.sessionTotals(user.tenantId, session.id);
+      boxes.push({
+        sessionId: session.id,
+        shiftName: session.shiftName,
+        userName: session.userName,
+        isOpen: session.closedAt === null,
+        openedAt: session.openedAt,
+        closedAt: session.closedAt,
+        openingCash: session.openingCash,
+        cashSales: totals.cash / 100,
+        cardSales: totals.card / 100,
+        creditSales: totals.credit / 100,
+        accountPayments: totals.payments / 100,
+        expectedCash: (cents(session.openingCash) + totals.cash + totals.payments) / 100
+      });
+    }
+    return boxes;
   }
 
   private async getSession(tenantId: number, sessionId: number): Promise<MarketShiftSession> {

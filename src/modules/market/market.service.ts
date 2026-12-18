@@ -16,6 +16,7 @@ import {
   MarketSale,
   MarketSaleMovement,
   MarketSaleMovementItem,
+  MarketPaymentTotals,
   MarketSalesSummary,
   MarketUser
 } from "./market.types";
@@ -253,9 +254,19 @@ export class MarketService {
       createdAt: `${row.created_at}Z`
     }));
 
+    const byMethod: MarketPaymentTotals = { efectivo: { amount: 0, count: 0 }, tarjeta: { amount: 0, count: 0 }, credito: { amount: 0, count: 0 } };
+    for (const sale of sales) {
+      const bucket = byMethod[sale.paymentMethod];
+      if (!bucket) continue;
+      bucket.amount = Math.round((bucket.amount + sale.totalAmount) * 100) / 100;
+      bucket.count += 1;
+    }
+
     return {
       date,
       salesCount: sales.length,
+      byMethod,
+      cashBoxes: [],
       totalAmount,
       profitAmount: canSeeProfit ? Math.round(totalAmount * MARKET_PROFIT_MARGIN_RATIO * 100) / 100 : null,
       profitMarginRatio: canSeeProfit ? MARKET_PROFIT_MARGIN_RATIO : null,

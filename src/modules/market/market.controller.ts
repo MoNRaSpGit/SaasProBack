@@ -120,7 +120,10 @@ export class MarketController {
   @Get("sales/summary")
   async getSalesSummary(@Headers("authorization") authorization: string | undefined, @Query("date") date?: string) {
     const user = await this.auth.require(authorization, { feature: "panel" });
-    return this.marketService.getSalesSummary(user.tenantId, date, user.role === "admin");
+    const summary = await this.marketService.getSalesSummary(user.tenantId, date, user.role === "admin");
+    // Las cajas son del dia de hoy: si se mira otra fecha no se muestran.
+    const cashBoxes = date ? [] : await this.shiftsService.panelBoxes(user);
+    return { ...summary, cashBoxes };
   }
 
   @Get("report/month")

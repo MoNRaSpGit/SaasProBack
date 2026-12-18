@@ -52,6 +52,24 @@ export type MarketSaleMovement = {
   items: MarketSaleMovementItem[];
 };
 
+// Caja de un turno para el Panel de control: lo que deberia haber = caja inicial + efectivo + cobros de cuenta.
+export type MarketCashBox = {
+  sessionId: number;
+  shiftName: string;
+  userName: string;
+  isOpen: boolean;
+  openedAt: string;
+  closedAt: string | null;
+  openingCash: number;
+  cashSales: number;
+  cardSales: number;
+  creditSales: number;
+  accountPayments: number;
+  expectedCash: number;
+};
+
+export type MarketPaymentTotals = { efectivo: { amount: number; count: number }; tarjeta: { amount: number; count: number }; credito: { amount: number; count: number } };
+
 export type MarketSalesSummary = {
   date: string;
   salesCount: number;
@@ -62,6 +80,10 @@ export type MarketSalesSummary = {
   sales: MarketSaleMovement[];
   accountPayments: { id: number; clientName: string; amount: number; createdAt: string }[];
   accountPaymentsAmount: number;
+  // Ventas del dia por medio de pago (efectivo / POS / cuenta corriente).
+  byMethod: MarketPaymentTotals;
+  // Cajas de los turnos (ver MarketCashBox). Las completa el controlador segun quien mira.
+  cashBoxes: MarketCashBox[];
 };
 
 export type MarketClient = {
