@@ -21,8 +21,8 @@ export class MauroController {
   ) {}
 
   @Get("products")
-  listProducts(@Query("search") search?: string) {
-    return this.mauroService.listProducts(search);
+  listProducts(@Query("search") search?: string, @Query("withStock") withStock?: string) {
+    return this.mauroService.listProducts(search, withStock === "1");
   }
 
   @Get("products/barcode/:barcode")

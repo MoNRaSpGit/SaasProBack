@@ -75,16 +75,20 @@ export class MauroService {
   }
 
   // Busqueda por nombre (maximo 100). Sin texto: los primeros 100 por nombre.
-  async listProducts(search?: string): Promise<{ items: MauroProduct[] }> {
+  // withStock (17/12/2026, pestaña Stock): solo los que tienen stock cargado. El texto busca por nombre o codigo.
+  async listProducts(search?: string, withStock = false): Promise<{ items: MauroProduct[] }> {
     const trimmedSearch = search?.trim();
-    const rows = trimmedSearch
-      ? await this.databaseService.query<MauroProductRow[]>(
-          `SELECT ${PRODUCT_COLUMNS} FROM saas_mauro_products WHERE name LIKE ? ORDER BY name ASC LIMIT 100`,
-          [`%${trimmedSearch}%`]
-        )
-      : await this.databaseService.query<MauroProductRow[]>(
-          `SELECT ${PRODUCT_COLUMNS} FROM saas_mauro_products ORDER BY name ASC LIMIT 100`
-        );
+    const conditions: string[] = [];
+    const params: string[] = [];
+    if (trimmedSearch) {
+      conditions.push("(name LIKE ? OR barcode_normalized = ?)");
+      params.push(`%${trimmedSearch}%`, normalizeBarcode(trimmedSearch));
+    }
+    if (withStock) conditions.push("stock > 0");
+    const rows = await this.databaseService.query<MauroProductRow[]>(
+      `SELECT ${PRODUCT_COLUMNS} FROM saas_mauro_products${conditions.length ? " WHERE " + conditions.join(" AND ") : ""} ORDER BY name ASC LIMIT 100`,
+      params
+    );
     return { items: rows.map(mapProduct) };
   }
 
@@ -167,6 +171,10 @@ export class MauroService {
         `INSERT INTO saas_mauro_sale_items (sale_id, product_id, product_name, unit_price, quantity, line_total) VALUES (?, ?, ?, ?, ?, ?)`,
         [saleId, item.productId, item.name, item.unitPrice, item.quantity, item.lineTotal]
       );
+      // Stock (17/12/2026): cada venta descuenta lo vendido. Nunca traba la venta ni baja de 0.
+      if (item.productId) {
+        await connection.execute<ResultSetHeader>(`UPDATE saas_mauro_products SET stock = GREATEST(stock - ?, 0) WHERE id = ?`, [item.quantity, item.productId]);
+      }
     }
 
     return { id: saleId, totalAmount, itemsCount, paymentMethod, createdAt: new Date().toISOString() };
