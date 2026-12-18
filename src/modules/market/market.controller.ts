@@ -82,9 +82,11 @@ export class MarketController {
   // ---- Productos y ventas ----
 
   @Get("products")
-  async listProducts(@Headers("authorization") authorization: string | undefined, @Query("search") search?: string, @Query("withStock") withStock?: string) {
+  async listProducts(@Headers("authorization") authorization: string | undefined, @Query("search") search?: string, @Query("withStock") withStock?: string, @Query("maxStock") maxStock?: string) {
     const user = await this.auth.require(authorization, { feature: "sell" });
-    return this.marketService.listProducts(user, search, withStock === "1");
+    // maxStock (18/12/2026): solo los que quedan pocos (1 hasta maxStock unidades), para la pestana Stock.
+    const maxStockNumber = maxStock === undefined ? null : Number(maxStock);
+    return this.marketService.listProducts(user, search, withStock === "1", Number.isFinite(maxStockNumber) ? maxStockNumber : null);
   }
 
   @Get("products/barcode/:barcode")

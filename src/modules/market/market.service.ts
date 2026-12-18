@@ -82,7 +82,7 @@ export class MarketService {
   }
 
   // Busqueda por nombre o codigo (maximo 100). withStock: solo los que tienen stock cargado.
-  async listProducts(user: MarketUser, search?: string, withStock = false): Promise<{ items: MarketProduct[] }> {
+  async listProducts(user: MarketUser, search?: string, withStock = false, maxStock: number | null = null): Promise<{ items: MarketProduct[] }> {
     const trimmedSearch = search?.trim();
     const conditions: string[] = [];
     const params: string[] = [];
@@ -91,8 +91,12 @@ export class MarketService {
       params.push(`%${trimmedSearch}%`, normalizeBarcode(trimmedSearch));
     }
     if (withStock) conditions.push("stock > 0");
+    if (maxStock !== null) {
+      conditions.push("stock > 0 AND stock <= ?");
+      params.push(String(Math.min(Math.max(maxStock, 0), 1000000)));
+    }
     const rows = await this.databaseService.query<ProductRow[]>(
-      `SELECT ${PRODUCT_COLUMNS} FROM ${tenantTable(user.tenantId, "products")}${conditions.length ? " WHERE " + conditions.join(" AND ") : ""} ORDER BY name ASC LIMIT 100`,
+      `SELECT ${PRODUCT_COLUMNS} FROM ${tenantTable(user.tenantId, "products")}${conditions.length ? " WHERE " + conditions.join(" AND ") : ""} ORDER BY ${maxStock !== null ? "stock ASC, name ASC" : "name ASC"} LIMIT 100`,
       params
     );
     return { items: rows.map(mapProduct) };
