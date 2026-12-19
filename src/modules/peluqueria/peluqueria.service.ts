@@ -104,7 +104,7 @@ export class PeluqueriaService {
       name: salon.name,
       logoUrl: salon.logo_url,
       barbers: barbers.map((barber) => ({ id: barber.id, name: barber.name })),
-      schedule: parseSchedule(salon.schedule_json),
+      schedule: { ...parseSchedule(salon.schedule_json), closedDates: await this.listClosedDays(salon.id) },
       services: parseServices(salon.services_json),
       theme: salon.theme || "estandar",
       galleryEnabled: Boolean(salon.gallery_enabled),
@@ -138,7 +138,42 @@ export class PeluqueriaService {
       const daySlots = buildSlotsForWeekday(schedule, weekdayOf(date));
       for (const time of locked) if (daySlots.includes(time)) lockedSlots.push({ date, time });
     }
-    return [...taken, ...closed, ...lockedSlots];
+    // Dias que el local no trabaja (19/12/2026): todos sus turnos ocupados (por si la app esta vieja).
+    const closedDaySlots: PeluqueriaBusySlot[] = [];
+    for (const date of await this.listClosedDays(salon.id, from, to)) {
+      for (const time of buildSlotsForWeekday(schedule, weekdayOf(date))) closedDaySlots.push({ date, time });
+    }
+    return [...taken, ...closed, ...lockedSlots, ...closedDaySlots];
+  }
+
+  // ---- Dias que el local no trabaja (19/12/2026) ----
+  // Por defecto de hoy en adelante (Montevideo). Con `to`, solo hasta esa fecha.
+  async listClosedDays(salonId: number, from?: string, to?: string): Promise<string[]> {
+    const start = from ?? montevideoNow().date;
+    const rows = await this.databaseService.query<(RowDataPacket & { day: string })[]>(
+      `SELECT DATE_FORMAT(closed_date, '%Y-%m-%d') AS day FROM saas_peluqueria_closed_days
+       WHERE salon_id = ? AND closed_date >= ?${to ? " AND closed_date <= ?" : ""} ORDER BY closed_date LIMIT 400`,
+      to ? [salonId, start, to] : [salonId, start]
+    );
+    return rows.map((row) => row.day);
+  }
+
+  // El dueño marca o desmarca un dia. Devuelve los dias cerrados y cuantos turnos ya hay ese dia
+  // (para avisarle que les escriba: los turnos NO se borran solos).
+  async setClosedDay(salonId: number, userId: number | null, date: string, closed: boolean): Promise<{ closedDates: string[]; reservationsThatDay: number }> {
+    if (date < montevideoNow().date) throw new BadRequestException("Esa fecha ya pasó.");
+    if (closed) {
+      await this.databaseService.execute(`INSERT IGNORE INTO saas_peluqueria_closed_days (salon_id, closed_date) VALUES (?, ?)`, [salonId, date]);
+    } else {
+      await this.databaseService.execute(`DELETE FROM saas_peluqueria_closed_days WHERE salon_id = ? AND closed_date = ?`, [salonId, date]);
+    }
+    const [, month, day] = date.split("-");
+    await this.logEvent(salonId, userId, closed ? "day_closed" : "day_opened", `${day}/${month}`);
+    const count = await this.databaseService.query<(RowDataPacket & { total: number })[]>(
+      `SELECT COUNT(*) AS total FROM saas_peluqueria_reservations WHERE salon_id = ? AND reservation_date = ?`,
+      [salonId, date]
+    );
+    return { closedDates: await this.listClosedDays(salonId), reservationsThatDay: Number(count[0]?.total ?? 0) };
   }
 
   // Boton unico (03/12/2026): abre o cierra el turno activable para todos los dias.
@@ -246,6 +281,7 @@ export class PeluqueriaService {
     );
     return {
       schedule: parseSchedule(String(salons[0].schedule_json)),
+      closedDates: await this.listClosedDays(salonId),
       barbers: barbers.map((barber) => ({ id: barber.id, name: barber.name, active: Boolean(barber.active) })),
       theme: salons[0].theme ? String(salons[0].theme) : "estandar",
       galleryEnabled: Boolean(salons[0].gallery_enabled),
@@ -540,6 +576,13 @@ export class PeluqueriaService {
     }
     if (!byOwner && dto.date === now.date && dto.time <= now.time) {
       throw new BadRequestException("Ese horario ya pasó.");
+    }
+    if (!byOwner) {
+      const closedDay = await this.databaseService.query<RowDataPacket[]>(
+        `SELECT 1 FROM saas_peluqueria_closed_days WHERE salon_id = ? AND closed_date = ? LIMIT 1`,
+        [salon.id, dto.date]
+      );
+      if (closedDay.length > 0) throw new BadRequestException("Ese día el local no trabaja. Elegí otra fecha.");
     }
     if (!byOwner && lockedOptionalTimes(schedule).includes(dto.time)) {
       throw new ConflictException("Ese horario ya fue reservado. Elegí otro.");

@@ -17,3 +17,12 @@ export class SetPeluqueriaOptionalOpenDto {
   @IsBoolean()
   open!: boolean;
 }
+
+// Marcar o desmarcar un dia que el local no trabaja (19/12/2026, ej. 25/12).
+export class SetPeluqueriaClosedDayDto {
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  date!: string;
+
+  @IsBoolean()
+  closed!: boolean;
+}

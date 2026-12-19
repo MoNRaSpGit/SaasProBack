@@ -12,6 +12,9 @@ export type PeluqueriaSchedule = {
   optionalOpen?: boolean;
   // Hasta cuantos dias (corridos, contando hoy) se puede reservar. Sin valor: 14 dias habiles.
   maxDays?: number;
+  // Dias puntuales que el local no trabaja (19/12/2026, "YYYY-MM-DD"). Solo viaja en el horario PUBLICO
+  // (lo arma el servidor desde saas_peluqueria_closed_days); nunca se guarda en schedule_json.
+  closedDates?: string[];
 };
 
 export type PeluqueriaBarber = { id: number; name: string };
@@ -55,6 +58,8 @@ export type PeluqueriaReservation = {
 
 export type PeluqueriaAdminSettings = {
   schedule: PeluqueriaSchedule;
+  // Dias que el local no trabaja, de hoy en adelante (19/12/2026).
+  closedDates: string[];
   barbers: Array<{ id: number; name: string; active: boolean }>;
   theme: string;
   galleryEnabled: boolean;
