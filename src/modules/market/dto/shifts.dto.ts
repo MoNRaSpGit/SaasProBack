@@ -41,3 +41,23 @@ export class SaveShiftsDto {
   @Type(() => ShiftConfigItemDto)
   shifts!: ShiftConfigItemDto[];
 }
+
+// Pago que sale de la caja (18/12/2026): "Coca-Cola", 1500.
+export class CreateCashPaymentDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(120)
+  description!: string;
+
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(100000000)
+  amount!: number;
+
+  // Mismo pago reintentado (corte de red) = mismo id: no se anota dos veces.
+  @IsString()
+  @MinLength(8)
+  @MaxLength(64)
+  requestId!: string;
+}

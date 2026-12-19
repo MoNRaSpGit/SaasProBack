@@ -65,8 +65,11 @@ export type MarketCashBox = {
   cardSales: number;
   creditSales: number;
   accountPayments: number;
+  cashPayments: number; // pagos que salieron de la caja (pestana Pagos)
   expectedCash: number;
 };
+
+export type MarketCashPayment = { id: number; description: string; amount: number; userName: string | null; createdAt: string };
 
 export type MarketPaymentTotals = { efectivo: { amount: number; count: number }; tarjeta: { amount: number; count: number }; credito: { amount: number; count: number } };
 
@@ -84,6 +87,8 @@ export type MarketSalesSummary = {
   byMethod: MarketPaymentTotals;
   // Cajas de los turnos (ver MarketCashBox). Las completa el controlador segun quien mira.
   cashBoxes: MarketCashBox[];
+  // Pagos que salieron de la caja hoy (pestana Pagos). Los completa el controlador.
+  cashPayments?: MarketCashPayment[];
 };
 
 export type MarketClient = {

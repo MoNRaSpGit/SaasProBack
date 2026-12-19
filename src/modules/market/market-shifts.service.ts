@@ -1,11 +1,11 @@
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { ResultSetHeader, RowDataPacket } from "mysql2";
 import { DatabaseService } from "../../shared/database/database.service";
-import { CloseShiftDto, OpenShiftDto, SaveShiftsDto } from "./dto/shifts.dto";
+import { CloseShiftDto, CreateCashPaymentDto, OpenShiftDto, SaveShiftsDto } from "./dto/shifts.dto";
 import { MarketEventsService } from "./market-events.service";
 import { tenantTable } from "./market-schema";
 import { buildDayRangeUtc, getTodayDateLabel } from "./market.dateUtils";
-import type { MarketCashBox, MarketShift, MarketShiftSession, MarketUser } from "./market.types";
+import type { MarketCashBox, MarketCashPayment, MarketShift, MarketShiftSession, MarketUser } from "./market.types";
 
 type ShiftRow = RowDataPacket & { id: number; name: string; sort_order: number; active: number };
 type SessionRow = RowDataPacket & {
@@ -26,6 +26,12 @@ const SESSION_COLUMNS = `id, shift_id, shift_name, user_id, user_name, opening_c
   DATE_FORMAT(closed_at, '%Y-%m-%dT%H:%i:%s') AS closed_at, counted_cash, expected_cash`;
 
 const cents = (value: string | number) => Math.round(Number(value) * 100);
+
+type CashPaymentRow = RowDataPacket & { id: number; description: string; amount: string | number; user_name: string | null; created_at: string };
+const CASH_PAYMENT_COLUMNS = `id, description, amount, user_name, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS created_at`;
+function mapCashPayment(row: CashPaymentRow): MarketCashPayment {
+  return { id: row.id, description: row.description, amount: Number(row.amount), userName: row.user_name, createdAt: `${row.created_at}Z` };
+}
 
 function mapSession(row: SessionRow): MarketShiftSession {
   const counted = row.counted_cash === null ? null : Number(row.counted_cash);
@@ -146,7 +152,7 @@ export class MarketShiftsService {
       `SELECT ${SESSION_COLUMNS} FROM ${tenantTable(tenantId, "shift_sessions")} WHERE opened_at >= ? AND opened_at < ? ORDER BY opened_at ASC`,
       [startIso, endIso]
     );
-    const sessions: (MarketShiftSession & { cashSales: number; cardSales: number; creditSales: number; accountPayments: number; liveExpected: number })[] = [];
+    const sessions: (MarketShiftSession & { cashSales: number; cardSales: number; creditSales: number; accountPayments: number; cashPayments: number; liveExpected: number })[] = [];
     for (const row of rows) {
       const session = mapSession(row);
       const totals = await this.sessionTotals(tenantId, session.id);
@@ -156,7 +162,8 @@ export class MarketShiftsService {
         cardSales: totals.card / 100,
         creditSales: totals.credit / 100,
         accountPayments: totals.payments / 100,
-        liveExpected: (cents(session.openingCash) + totals.cash + totals.payments) / 100
+        cashPayments: totals.cashOut / 100,
+        liveExpected: (cents(session.openingCash) + totals.cash + totals.payments - totals.cashOut) / 100
       });
     }
     return { date, sessions };
@@ -189,7 +196,8 @@ export class MarketShiftsService {
         cardSales: totals.card / 100,
         creditSales: totals.credit / 100,
         accountPayments: totals.payments / 100,
-        expectedCash: (cents(session.openingCash) + totals.cash + totals.payments) / 100
+        cashPayments: totals.cashOut / 100,
+        expectedCash: (cents(session.openingCash) + totals.cash + totals.payments - totals.cashOut) / 100
       });
     }
     return boxes;
@@ -214,13 +222,72 @@ export class MarketShiftsService {
       `SELECT COALESCE(SUM(amount), 0) AS total FROM ${tenantTable(tenantId, "account_payments")} WHERE shift_session_id = ? AND voided_at IS NULL`,
       [sessionId]
     );
+    const cashOut = await this.databaseService.query<(RowDataPacket & { total: string })[]>(
+      `SELECT COALESCE(SUM(amount), 0) AS total FROM ${tenantTable(tenantId, "cash_payments")} WHERE shift_session_id = ? AND voided_at IS NULL`,
+      [sessionId]
+    );
     const byMethod = (method: string) => cents(sales.find((row) => row.payment_method === method)?.total ?? 0);
-    return { cash: byMethod("efectivo"), card: byMethod("tarjeta"), credit: byMethod("credito"), payments: cents(payments[0]?.total ?? 0) };
+    return {
+      cash: byMethod("efectivo"),
+      card: byMethod("tarjeta"),
+      credit: byMethod("credito"),
+      payments: cents(payments[0]?.total ?? 0),
+      cashOut: cents(cashOut[0]?.total ?? 0)
+    };
   }
 
-  // Esperado en caja = caja inicial + ventas en efectivo + cobros de cuenta corriente (en efectivo).
+  // Esperado en caja = caja inicial + ventas en efectivo + cobros de cuenta corriente (en efectivo)
+  // - pagos que salieron de la caja (pestana Pagos, 18/12/2026).
   private async expectedCashCents(tenantId: number, session: MarketShiftSession): Promise<number> {
     const totals = await this.sessionTotals(tenantId, session.id);
-    return cents(session.openingCash) + totals.cash + totals.payments;
+    return cents(session.openingCash) + totals.cash + totals.payments - totals.cashOut;
+  }
+
+  // ---- Pagos que salen de la caja (18/12/2026) ----
+  // Se anotan en el turno de quien paga; si no tiene turno abierto (ej: el administrador), en el turno
+  // abierto mas reciente del comercio, asi se descuenta de la caja que esta funcionando.
+  async createCashPayment(user: MarketUser, dto: CreateCashPaymentDto): Promise<MarketCashPayment> {
+    const table = tenantTable(user.tenantId, "cash_payments");
+    const description = dto.description.trim();
+    if (!description) throw new ConflictException("Poné qué se pagó.");
+    const existing = await this.databaseService.query<(RowDataPacket & { id: number })[]>(`SELECT id FROM ${table} WHERE request_id = ? LIMIT 1`, [dto.requestId]);
+    if (existing[0]) return this.getCashPayment(user.tenantId, existing[0].id);
+    let sessionId: number | null = null;
+    if (user.features.includes("shifts")) {
+      const own = await this.getCurrentSession(user);
+      if (own) sessionId = own.id;
+      else {
+        const open = await this.databaseService.query<(RowDataPacket & { id: number })[]>(
+          `SELECT id FROM ${tenantTable(user.tenantId, "shift_sessions")} WHERE closed_at IS NULL ORDER BY id DESC LIMIT 1`
+        );
+        sessionId = open[0]?.id ?? null;
+      }
+    }
+    const result = await this.databaseService.execute<ResultSetHeader>(
+      `INSERT INTO ${table} (description, amount, request_id, shift_session_id, user_name) VALUES (?, ?, ?, ?, ?)`,
+      [description, dto.amount, dto.requestId, sessionId, user.fullName || user.username]
+    );
+    await this.eventsService.log(user, "cash_payment", `Pago: ${description} $${dto.amount}`);
+    return this.getCashPayment(user.tenantId, Number(result.insertId));
+  }
+
+  // Pagos del dia (Montevideo), los mas nuevos primero. Sin `date` es hoy.
+  async listCashPayments(tenantId: number, dateLabel?: string): Promise<MarketCashPayment[]> {
+    const date = dateLabel || getTodayDateLabel();
+    const { startIso, endIso } = buildDayRangeUtc(date);
+    const rows = await this.databaseService.query<CashPaymentRow[]>(
+      `SELECT ${CASH_PAYMENT_COLUMNS} FROM ${tenantTable(tenantId, "cash_payments")} WHERE voided_at IS NULL AND created_at >= ? AND created_at < ? ORDER BY created_at DESC, id DESC`,
+      [startIso, endIso]
+    );
+    return rows.map(mapCashPayment);
+  }
+
+  private async getCashPayment(tenantId: number, id: number): Promise<MarketCashPayment> {
+    const rows = await this.databaseService.query<CashPaymentRow[]>(
+      `SELECT ${CASH_PAYMENT_COLUMNS} FROM ${tenantTable(tenantId, "cash_payments")} WHERE id = ? LIMIT 1`,
+      [id]
+    );
+    if (!rows[0]) throw new NotFoundException("Pago no encontrado.");
+    return mapCashPayment(rows[0]);
   }
 }

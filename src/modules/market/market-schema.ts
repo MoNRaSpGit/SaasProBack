@@ -9,7 +9,7 @@
 // agregar el paso en MARKET_UPGRADES y correr scripts/upgrade-market-tenants.js (recorre todos
 // los clientes). Los CREATE son idempotentes (IF NOT EXISTS).
 
-export const MARKET_SCHEMA_VERSION = 1;
+export const MARKET_SCHEMA_VERSION = 2;
 
 export type MarketTable =
   | "products"
@@ -20,7 +20,8 @@ export type MarketTable =
   | "account_payments"
   | "shifts"
   | "shift_sessions"
-  | "events";
+  | "events"
+  | "cash_payments";
 
 // Nombre real de una tabla de un cliente. Solo acepta ids enteros positivos.
 export function tenantTable(tenantId: number, table: MarketTable): string {
@@ -174,12 +175,46 @@ const TABLES_DDL: Array<[MarketTable, string]> = [
       created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       KEY idx_{p}events_created (created_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`
+  ],
+  [
+    "cash_payments",
+    // Pagos que salen de la caja (18/12/2026): "Coca-Cola $1500". Restan de la caja del turno.
+    `CREATE TABLE IF NOT EXISTS {p}cash_payments (
+      id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      description VARCHAR(120) NOT NULL,
+      amount DECIMAL(10,2) NOT NULL,
+      request_id VARCHAR(64) NOT NULL,
+      shift_session_id INT NULL,
+      user_name VARCHAR(80) NULL,
+      voided_at DATETIME NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_{p}cashpay_request (request_id),
+      KEY idx_{p}cashpay_created (created_at),
+      KEY idx_{p}cashpay_shift (shift_session_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`
   ]
 ];
 
 // Pasos para clientes que ya existen cuando se sube MARKET_SCHEMA_VERSION. La clave es la
-// version a la que se llega; el valor, las sentencias ({p} = prefijo). Hoy no hay ninguno.
-export const MARKET_UPGRADES: Record<number, string[]> = {};
+// version a la que se llega; el valor, las sentencias ({p} = prefijo).
+export const MARKET_UPGRADES: Record<number, string[]> = {
+  // v2 (18/12/2026): pagos que salen de la caja (pestana Pagos).
+  2: [
+    `CREATE TABLE IF NOT EXISTS {p}cash_payments (
+      id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      description VARCHAR(120) NOT NULL,
+      amount DECIMAL(10,2) NOT NULL,
+      request_id VARCHAR(64) NOT NULL,
+      shift_session_id INT NULL,
+      user_name VARCHAR(80) NULL,
+      voided_at DATETIME NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_{p}cashpay_request (request_id),
+      KEY idx_{p}cashpay_created (created_at),
+      KEY idx_{p}cashpay_shift (shift_session_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`
+  ]
+};
 
 function withPrefix(sql: string, tenantId: number): string {
   // tenantTable() valida el id; el prefijo se arma con el mismo formato.

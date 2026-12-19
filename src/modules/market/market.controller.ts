@@ -7,7 +7,7 @@ import { CreateMarketSaleDto } from "./dto/create-market-sale.dto";
 import { LiveCartDto } from "./dto/live-cart.dto";
 import { LoginMarketUserDto } from "./dto/login-market-user.dto";
 import { OperatorLoginDto } from "./dto/market-device.dto";
-import { CloseShiftDto, OpenShiftDto, SaveShiftsDto } from "./dto/shifts.dto";
+import { CloseShiftDto, CreateCashPaymentDto, OpenShiftDto, SaveShiftsDto } from "./dto/shifts.dto";
 import { SignQzRequestDto } from "./dto/sign-qz-request.dto";
 import { UpdateMarketProductDto } from "./dto/update-market-product.dto";
 import { MarketAuthService } from "./market-auth.service";
@@ -124,8 +124,8 @@ export class MarketController {
     const user = await this.auth.require(authorization, { feature: "panel" });
     const summary = await this.marketService.getSalesSummary(user.tenantId, date, true);
     // Las cajas son del dia de hoy: si se mira otra fecha no se muestran.
-    const cashBoxes = date ? [] : await this.shiftsService.panelBoxes(user);
-    return { ...summary, cashBoxes };
+    const [cashBoxes, cashPayments] = await Promise.all([date ? [] : this.shiftsService.panelBoxes(user), this.shiftsService.listCashPayments(user.tenantId, date)]);
+    return { ...summary, cashBoxes, cashPayments };
   }
 
   @Get("report/month")
@@ -140,6 +140,20 @@ export class MarketController {
   async saveShifts(@Headers("authorization") authorization: string | undefined, @Body() dto: SaveShiftsDto) {
     const user = await this.auth.require(authorization, { feature: "shifts", admin: true });
     return { shifts: await this.shiftsService.saveShifts(user, dto) };
+  }
+
+  // ---- Pagos que salen de la caja (18/12/2026) ----
+
+  @Get("cash-payments")
+  async listCashPayments(@Headers("authorization") authorization: string | undefined, @Query("date") date?: string) {
+    const user = await this.auth.require(authorization, { feature: "sell" });
+    return { items: await this.shiftsService.listCashPayments(user.tenantId, date) };
+  }
+
+  @Post("cash-payments")
+  async createCashPayment(@Headers("authorization") authorization: string | undefined, @Body() dto: CreateCashPaymentDto) {
+    const user = await this.auth.require(authorization, { feature: "sell" });
+    return { item: await this.shiftsService.createCashPayment(user, dto) };
   }
 
   @Post("shifts/open")
