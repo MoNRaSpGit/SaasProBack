@@ -1,5 +1,5 @@
 import { Type } from "class-transformer";
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsNumber, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateNested } from "class-validator";
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateNested } from "class-validator";
 
 export const CRUJI_CHANNELS = ["mesa", "mostrador", "whatsapp", "web"] as const;
 export const CRUJI_KINDS = ["salon", "delivery", "retiro"] as const;
@@ -85,6 +85,11 @@ export class CrujiWebOrderLineDto {
   @IsString({ each: true })
   @MaxLength(30, { each: true })
   sauces?: string[];
+
+  // "Reforzado" (19/12/2026): el producto sale mas cargado y suma un extra fijo.
+  @IsOptional()
+  @IsBoolean()
+  reinforced?: boolean;
 }
 
 export class CreateCrujiWebOrderDto {

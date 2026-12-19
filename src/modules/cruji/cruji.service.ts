@@ -30,6 +30,8 @@ const WEB_SAUCES: Record<string, string> = { ajo: "Salsa de ajo", "búfalo": "Sa
 // Salsas de los combos (11/12/2026): 1 incluida; cada una de mas suma $40 (igual que el sistema y la web).
 const INCLUDED_SAUCES = 1;
 const EXTRA_SAUCE_PRICE = 40;
+// "Reforzado" (19/12/2026): +$100 en cualquier producto (igual que cruji.menu.ts del front y la web).
+const REINFORCED_PRICE = 100;
 const WEB_PER_IP = { max: 5, windowMs: 10 * 60 * 1000 };
 const WEB_GLOBAL = { max: 60, windowMs: 60 * 60 * 1000 };
 
@@ -78,15 +80,16 @@ export class CrujiService {
       if (sauceTotal > 9) throw new BadRequestException("Demasiadas salsas en un mismo combo.");
       const sauces = [...counts].map(([label, n]) => (n > 1 ? label + " x" + n : label));
       let name = product.name;
+      if (input.reinforced) name += " · reforzado";
       if (swapTo) name += " · con " + swapTo.toLowerCase();
       if (sauces.length) name += " · " + sauces.map((sauce) => sauce.toLowerCase()).join(", ");
       return {
         productId: product.id,
         name,
         baseName: product.name,
-        price: Number(product.price) + Math.max(0, sauceTotal - INCLUDED_SAUCES) * EXTRA_SAUCE_PRICE,
+        price: Number(product.price) + Math.max(0, sauceTotal - INCLUDED_SAUCES) * EXTRA_SAUCE_PRICE + (input.reinforced ? REINFORCED_PRICE : 0),
         qty: input.qty,
-        extras: [...(swapTo ? [swapTo] : []), ...sauces],
+        extras: [...(input.reinforced ? ["Reforzado"] : []), ...(swapTo ? [swapTo] : []), ...sauces],
         removed: swapTo && choice ? [choice[0]] : []
       };
     });
