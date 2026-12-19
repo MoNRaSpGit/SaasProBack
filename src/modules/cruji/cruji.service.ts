@@ -27,8 +27,9 @@ export type CrujiStateResponse = { ok: boolean; version: number; unchanged?: boo
 const WEB_WORKSPACE = 1;
 // Salsas de los combos: lo que manda la web -> como se llama en el sistema (igual que cruji.menu.ts del front).
 const WEB_SAUCES: Record<string, string> = { ajo: "Salsa de ajo", "búfalo": "Salsa búfalo", bufalo: "Salsa búfalo", mostaza: "Salsa de mostaza" };
-// Salsas de los combos (11/12/2026): 1 incluida; cada una de mas suma $40 (igual que el sistema y la web).
-const INCLUDED_SAUCES = 1;
+// Salsas de los combos (19/12/2026): el producto ya trae la suya; cada salsa elegida es extra, $40
+// (igual que el sistema y la web).
+const INCLUDED_SAUCES = 0;
 const EXTRA_SAUCE_PRICE = 40;
 // "Reforzado" (19/12/2026): +$100 en cualquier producto (igual que cruji.menu.ts del front y la web).
 const REINFORCED_PRICE = 100;
