@@ -18,6 +18,11 @@ export class UpdatePeluqueriaActivationsDto {
   @MaxLength(400)
   policyText?: string;
 
+  // Sumar trabajadores (19/12/2026). Tiene costo extra.
+  @IsOptional()
+  @IsBoolean()
+  extraWorkersEnabled?: boolean;
+
   // Mostrar u ocultar los precios a los clientes.
   @IsOptional()
   @IsBoolean()

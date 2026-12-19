@@ -15,7 +15,8 @@ type SalonRow = RowDataPacket & { id: number; slug: string; name: string; logo_u
 // Activaciones (19/12/2026): funciones que el dueño prende o apaga. Las que tienen COSTO se avisan a
 // nosotros en Movimientos (borde dorado) para sumarlas a la cuota.
 const PAID_FEATURES: Record<string, { label: string; monthly: number }> = {
-  gallery: { label: "Mis trabajos", monthly: 100 }
+  gallery: { label: "Mis trabajos", monthly: 100 },
+  workers: { label: "Más trabajadores", monthly: 100 }
 };
 const DEFAULT_POLICY_TEXT = "Para cancelar, avisá con 24 horas de anticipación. Si no, tendrá un costo del 50% del servicio.";
 type StoredPhoto = { id: string; url: string; publicId: string };
@@ -158,7 +159,7 @@ export class PeluqueriaService {
   // ---- Activaciones del dueño (19/12/2026) ----
   async updateActivations(salonId: number, userId: number | null, dto: UpdatePeluqueriaActivationsDto): Promise<PeluqueriaAdminSettings> {
     const rows = await this.databaseService.query<RowDataPacket[]>(
-      `SELECT gallery_enabled, policy_enabled, policy_text, show_prices FROM saas_peluqueria_salons WHERE id = ? LIMIT 1`,
+      `SELECT gallery_enabled, policy_enabled, policy_text, show_prices, extra_workers_enabled FROM saas_peluqueria_salons WHERE id = ? LIMIT 1`,
       [salonId]
     );
     if (!rows[0]) throw new NotFoundException("Peluquería no encontrada");
@@ -171,6 +172,12 @@ export class PeluqueriaService {
       params.push(dto.galleryEnabled ? 1 : 0);
       const paid = PAID_FEATURES.gallery;
       events.push(dto.galleryEnabled ? ["feature_on", `${paid.label} (+$${paid.monthly} por mes)`] : ["feature_off", `${paid.label} (se descuentan $${paid.monthly} por mes)`]);
+    }
+    if (dto.extraWorkersEnabled !== undefined && dto.extraWorkersEnabled !== Boolean(before.extra_workers_enabled)) {
+      sets.push("extra_workers_enabled = ?");
+      params.push(dto.extraWorkersEnabled ? 1 : 0);
+      const paid = PAID_FEATURES.workers;
+      events.push(dto.extraWorkersEnabled ? ["feature_on", `${paid.label} (+$${paid.monthly} por mes)`] : ["feature_off", `${paid.label} (se descuentan $${paid.monthly} por mes)`]);
     }
     if (dto.policyText !== undefined) {
       const text = dto.policyText.trim();
@@ -358,7 +365,7 @@ export class PeluqueriaService {
   // horario. Siempre filtrado por el local del dueño que inicio sesion.
   async getAdminSettings(salonId: number): Promise<PeluqueriaAdminSettings> {
     const salons = await this.databaseService.query<RowDataPacket[]>(
-      `SELECT schedule_json, theme, gallery_enabled, gallery_json, policy_text, policy_enabled, show_prices, services_json FROM saas_peluqueria_salons WHERE id = ? LIMIT 1`,
+      `SELECT schedule_json, theme, gallery_enabled, gallery_json, policy_text, policy_enabled, show_prices, services_json, extra_workers_enabled FROM saas_peluqueria_salons WHERE id = ? LIMIT 1`,
       [salonId]
     );
     if (!salons[0]) throw new NotFoundException("Peluquería no encontrada");
@@ -370,6 +377,7 @@ export class PeluqueriaService {
       schedule: parseSchedule(String(salons[0].schedule_json)),
       closedDates: await this.listClosedDays(salonId),
       policyEnabled: Boolean(salons[0].policy_enabled),
+      extraWorkersEnabled: Boolean(salons[0].extra_workers_enabled),
       policyText: salons[0].policy_text ? String(salons[0].policy_text) : DEFAULT_POLICY_TEXT,
       showPrices: Boolean(salons[0].show_prices),
       services: parseServices(salons[0].services_json as string | null),
@@ -471,6 +479,15 @@ export class PeluqueriaService {
   async addBarber(salonId: number, name: string, userId: number | null = null): Promise<PeluqueriaAdminSettings> {
     const cleanName = name.trim();
     if (cleanName.length < 2) throw new BadRequestException("Poné el nombre del peluquero.");
+    // 19/12/2026: sumar trabajadores es una activacion con costo. Sin activarla solo se puede cargar el
+    // primero (un local sin nadie). Los que ya tenia cada local se conservan.
+    const flags = await this.databaseService.query<RowDataPacket[]>(
+      `SELECT s.extra_workers_enabled, (SELECT COUNT(*) FROM saas_peluqueria_barbers b WHERE b.salon_id = s.id AND b.active = 1) AS activos FROM saas_peluqueria_salons s WHERE s.id = ? LIMIT 1`,
+      [salonId]
+    );
+    if (flags[0] && !flags[0].extra_workers_enabled && Number(flags[0].activos) >= 1) {
+      throw new BadRequestException("Sumar trabajadores es una activación. Activala en Configuración > Activaciones.");
+    }
     try {
       await this.databaseService.execute(
         `INSERT INTO saas_peluqueria_barbers (salon_id, name, position, active)
