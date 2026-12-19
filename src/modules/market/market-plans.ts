@@ -8,7 +8,8 @@ export const MARKET_FEATURES = [
   "panel", // panel de control (ventas del dia, ganancia)
   "month", // pestana Mes (semanas y dias)
   "shifts", // turnos + caja inicial + cierre de caja
-  "monitor" // monitoreo en vivo + historial de cambios (solo admin)
+  "monitor", // monitoreo en vivo + historial de cambios (solo admin)
+  "points" // pestana Puntos: clientes que suman puntos al comprar (19/12/2026)
 ] as const;
 
 export type MarketFeature = (typeof MARKET_FEATURES)[number];

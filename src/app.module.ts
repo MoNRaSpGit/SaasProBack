@@ -51,7 +51,9 @@ import { RequestLoggingMiddleware } from "./shared/http/request-logging.middlewa
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
-    ScheduleModule.forRoot(),
+    // DISABLE_CRONS=1 (19/12/2026): para levantar el backend en una PC de prueba contra la base real
+    // SIN repetir los cierres diarios automaticos (Joker 5 am, Oriol 0 h). En Render nunca se define.
+    ...(process.env.DISABLE_CRONS === "1" ? [] : [ScheduleModule.forRoot()]),
     AuthzModule,
     DatabaseModule,
     CloudinaryModule,

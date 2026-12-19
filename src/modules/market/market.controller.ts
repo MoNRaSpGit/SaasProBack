@@ -1,3 +1,6 @@
+import type { MarketUser } from "./market.types";
+import { CreatePointsClientDto } from "./dto/points.dto";
+import { MarketPointsService } from "./market-points.service";
 import { Body, Controller, Delete, Get, Headers, HttpCode, HttpStatus, Param, ParseIntPipe, Patch, Post, Put, Query, Res } from "@nestjs/common";
 import type { Response } from "express";
 import { CreateMarketClientDto } from "./dto/create-market-client.dto";
@@ -28,8 +31,20 @@ export class MarketController {
     private readonly clientsService: MarketClientsService,
     private readonly shiftsService: MarketShiftsService,
     private readonly eventsService: MarketEventsService,
-    private readonly printingService: MarketPrintingService
+    private readonly printingService: MarketPrintingService,
+    private readonly pointsService: MarketPointsService
   ) {}
+
+  // Puntos (19/12/2026): si la venta trae un cliente de puntos, le suma los puntos. Un problema con los
+  // puntos nunca deshace la venta: se devuelve points = null y la venta queda hecha.
+  private async awardPoints(user: MarketUser, pointsClientId: number | undefined, saleId: number | null | undefined, total: number) {
+    if (!pointsClientId || !saleId || !user.features.includes("points")) return null;
+    try {
+      return await this.pointsService.awardForSale(user, pointsClientId, saleId, total);
+    } catch {
+      return null;
+    }
+  }
 
   // ---- Sesion ----
 
@@ -114,7 +129,9 @@ export class MarketController {
   @Post("sales")
   async createSale(@Headers("authorization") authorization: string | undefined, @Body() dto: CreateMarketSaleDto) {
     const user = await this.auth.require(authorization, { feature: "sell" });
-    return this.marketService.createSale(user, dto);
+    const result = await this.marketService.createSale(user, dto);
+    const points = await this.awardPoints(user, dto.pointsClientId, result.item.id, result.item.totalAmount);
+    return { ...result, points };
   }
 
   // ---- Panel de control (todos; 18/12/2026 pedido explicito: la ganancia la ve tambien el operario) y Mes (solo administrador) ----
@@ -140,6 +157,20 @@ export class MarketController {
   async saveShifts(@Headers("authorization") authorization: string | undefined, @Body() dto: SaveShiftsDto) {
     const user = await this.auth.require(authorization, { feature: "shifts", admin: true });
     return { shifts: await this.shiftsService.saveShifts(user, dto) };
+  }
+
+  // ---- Puntos (19/12/2026) ----
+
+  @Get("points/clients")
+  async listPointsClients(@Headers("authorization") authorization: string | undefined, @Query("search") search?: string) {
+    const user = await this.auth.require(authorization, { feature: "points" });
+    return { items: await this.pointsService.listClients(user, search) };
+  }
+
+  @Post("points/clients")
+  async createPointsClient(@Headers("authorization") authorization: string | undefined, @Body() dto: CreatePointsClientDto) {
+    const user = await this.auth.require(authorization, { feature: "points" });
+    return { item: await this.pointsService.createClient(user, dto) };
   }
 
   // ---- Pagos que salen de la caja (18/12/2026) ----
@@ -229,7 +260,8 @@ export class MarketController {
   async createCreditSale(@Headers("authorization") authorization: string | undefined, @Body() dto: CreateMarketCreditSaleDto) {
     const user = await this.auth.require(authorization, { feature: "account" });
     const result = await this.clientsService.createCreditSale(user, dto);
-    return result.item;
+    const points = await this.awardPoints(user, dto.pointsClientId, result.item.saleId, result.item.total);
+    return { ...result.item, points };
   }
 
   @Get("account-payments")

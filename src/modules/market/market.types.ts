@@ -139,3 +139,8 @@ export type MarketShiftSession = {
 };
 
 export type MarketEvent = { id: number; kind: string; summary: string; userName: string | null; createdAt: string };
+
+// Puntos (19/12/2026): clientes de puntos, separados de los de cuenta corriente.
+export type MarketPointsClient = { id: number; name: string; phone: string | null; points: number; createdAt: string };
+// Lo que paso con los puntos en una venta (va al ticket): "Tenia 20, sumo +5, ahora 25".
+export type MarketPointsAward = { clientId: number; clientName: string; before: number; added: number; after: number };

@@ -35,4 +35,10 @@ export class CreateMarketSaleDto {
   @ValidateNested({ each: true })
   @Type(() => CreateMarketSaleItemDto)
   items!: CreateMarketSaleItemDto[];
+
+  // Puntos (19/12/2026): cliente de puntos que suma por esta venta (opcional).
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  pointsClientId?: number;
 }

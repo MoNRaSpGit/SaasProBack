@@ -9,7 +9,7 @@
 // agregar el paso en MARKET_UPGRADES y correr scripts/upgrade-market-tenants.js (recorre todos
 // los clientes). Los CREATE son idempotentes (IF NOT EXISTS).
 
-export const MARKET_SCHEMA_VERSION = 2;
+export const MARKET_SCHEMA_VERSION = 3;
 
 export type MarketTable =
   | "products"
@@ -21,7 +21,9 @@ export type MarketTable =
   | "shifts"
   | "shift_sessions"
   | "events"
-  | "cash_payments";
+  | "cash_payments"
+  | "points_clients"
+  | "points_moves";
 
 // Nombre real de una tabla de un cliente. Solo acepta ids enteros positivos.
 export function tenantTable(tenantId: number, table: MarketTable): string {
@@ -177,6 +179,37 @@ const TABLES_DDL: Array<[MarketTable, string]> = [
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`
   ],
   [
+    "points_clients",
+    // Puntos (19/12/2026): clientes de puntos, SEPARADOS de los de cuenta corriente (nombre + telefono).
+    `CREATE TABLE IF NOT EXISTS {p}points_clients (
+      id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      name VARCHAR(80) NOT NULL,
+      phone VARCHAR(30) NULL,
+      phone_norm VARCHAR(20) NULL,
+      points INT NOT NULL DEFAULT 0,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_{p}points_phone (phone_norm),
+      KEY idx_{p}points_name (name)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`
+  ],
+  [
+    "points_moves",
+    // Cada suma o canje de puntos. Una venta suma una sola vez (sale_id unico).
+    `CREATE TABLE IF NOT EXISTS {p}points_moves (
+      id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      client_id INT NOT NULL,
+      sale_id INT NULL,
+      delta INT NOT NULL,
+      balance_after INT NOT NULL,
+      reason VARCHAR(80) NOT NULL,
+      user_name VARCHAR(80) NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_{p}points_sale (sale_id),
+      KEY idx_{p}points_client (client_id, created_at),
+      CONSTRAINT fk_{p}points_client FOREIGN KEY (client_id) REFERENCES {p}points_clients (id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`
+  ],
+  [
     "cash_payments",
     // Pagos que salen de la caja (18/12/2026): "Coca-Cola $1500". Restan de la caja del turno.
     `CREATE TABLE IF NOT EXISTS {p}cash_payments (
@@ -198,6 +231,32 @@ const TABLES_DDL: Array<[MarketTable, string]> = [
 // Pasos para clientes que ya existen cuando se sube MARKET_SCHEMA_VERSION. La clave es la
 // version a la que se llega; el valor, las sentencias ({p} = prefijo).
 export const MARKET_UPGRADES: Record<number, string[]> = {
+  // v3 (19/12/2026): puntos de clientes (pestana Puntos).
+  3: [
+    `CREATE TABLE IF NOT EXISTS {p}points_clients (
+      id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      name VARCHAR(80) NOT NULL,
+      phone VARCHAR(30) NULL,
+      phone_norm VARCHAR(20) NULL,
+      points INT NOT NULL DEFAULT 0,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_{p}points_phone (phone_norm),
+      KEY idx_{p}points_name (name)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+    `CREATE TABLE IF NOT EXISTS {p}points_moves (
+      id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      client_id INT NOT NULL,
+      sale_id INT NULL,
+      delta INT NOT NULL,
+      balance_after INT NOT NULL,
+      reason VARCHAR(80) NOT NULL,
+      user_name VARCHAR(80) NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_{p}points_sale (sale_id),
+      KEY idx_{p}points_client (client_id, created_at),
+      CONSTRAINT fk_{p}points_client FOREIGN KEY (client_id) REFERENCES {p}points_clients (id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`
+  ],
   // v2 (18/12/2026): pagos que salen de la caja (pestana Pagos).
   2: [
     `CREATE TABLE IF NOT EXISTS {p}cash_payments (

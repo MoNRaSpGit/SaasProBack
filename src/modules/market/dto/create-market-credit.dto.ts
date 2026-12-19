@@ -11,6 +11,11 @@ export class CreateMarketCreditSaleDto {
   @IsInt()
   clientId!: number;
 
+  // Puntos (19/12/2026): cliente de PUNTOS (otra lista, no el de la cuenta) que suma por esta venta.
+  @IsOptional()
+  @IsInt()
+  pointsClientId?: number;
+
   @IsArray()
   @ArrayMinSize(1)
   @ArrayMaxSize(300)
