@@ -107,6 +107,7 @@ export class PeluqueriaService {
       schedule: parseSchedule(salon.schedule_json),
       services: parseServices(salon.services_json),
       theme: salon.theme || "estandar",
+      galleryEnabled: Boolean(salon.gallery_enabled),
       gallery: salon.gallery_enabled ? parseGallery(salon.gallery_json).map((photo) => photo.url) : [],
       policy: salon.policy_text ? salon.policy_text : null
     };

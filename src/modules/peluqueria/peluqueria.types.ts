@@ -32,6 +32,7 @@ export type PeluqueriaSalonPublic = {
   services: PeluqueriaServiceItem[];
   theme: string;
   // "Mis trabajos" (18/12/2026): links de fotos (Cloudinary). Vacio = sin pestaña.
+  galleryEnabled: boolean;
   gallery: string[];
   // Cartel de condiciones que la clienta acepta antes de reservar (null = no hay).
   policy: string | null;
