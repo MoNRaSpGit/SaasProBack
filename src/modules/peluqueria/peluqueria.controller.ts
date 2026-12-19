@@ -18,6 +18,7 @@ import {
   UnauthorizedException
 } from "@nestjs/common";
 import type { Request } from "express";
+import { AddPeluqueriaGalleryPhotoDto } from "./dto/add-gallery-photo.dto";
 import { CancelPeluqueriaClientReservationDto } from "./dto/cancel-client-reservation.dto";
 import { CreatePeluqueriaOwnerEventDto } from "./dto/create-owner-event.dto";
 import { CreatePeluqueriaOwnerReservationDto } from "./dto/create-owner-reservation.dto";
@@ -272,6 +273,18 @@ export class PeluqueriaController {
   async saveTheme(@Headers("authorization") authorization: string | undefined, @Body() dto: SavePeluqueriaThemeDto) {
     const owner = await this.requireOwner(authorization);
     return this.peluqueriaService.saveTheme(owner.salonId, dto.theme, owner.id);
+  }
+
+  @Post("admin/gallery")
+  async addGalleryPhoto(@Headers("authorization") authorization: string | undefined, @Body() dto: AddPeluqueriaGalleryPhotoDto) {
+    const owner = await this.requireOwner(authorization);
+    return this.peluqueriaService.addGalleryPhoto(owner.salonId, owner.salonSlug, dto.dataUri, owner.id);
+  }
+
+  @Delete("admin/gallery/:photoId")
+  async deleteGalleryPhoto(@Headers("authorization") authorization: string | undefined, @Param("photoId") photoId: string) {
+    const owner = await this.requireOwner(authorization);
+    return this.peluqueriaService.deleteGalleryPhoto(owner.salonId, photoId, owner.id);
   }
 
   @Post("admin/barbers")

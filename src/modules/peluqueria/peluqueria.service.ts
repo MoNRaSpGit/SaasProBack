@@ -1,14 +1,38 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { createHash, randomBytes } from "crypto";
 import { ResultSetHeader, RowDataPacket } from "mysql2";
+import { CloudinaryService } from "../../shared/cloudinary/cloudinary.service";
 import { DatabaseService } from "../../shared/database/database.service";
 import { CreatePeluqueriaOwnerReservationDto } from "./dto/create-owner-reservation.dto";
 import { CreatePeluqueriaReservationDto } from "./dto/create-peluqueria-reservation.dto";
 import { SavePeluqueriaScheduleDto } from "./dto/save-peluqueria-schedule.dto";
 import { addDays, buildSlotsForWeekday, DAYS_AHEAD, isValidSlot, lockedOptionalTimes, montevideoNow, overlappingSlots, weekdayOf, normalizePhone, parseSchedule, parseServices, serviceLabel, validateScheduleInput } from "./peluqueria-schedule";
-import { PeluqueriaAdminSettings, PeluqueriaBusySlot, PeluqueriaReservation, PeluqueriaSalonPublic } from "./peluqueria.types";
+import { PeluqueriaAdminSettings, PeluqueriaBusySlot, PeluqueriaGalleryPhoto, PeluqueriaReservation, PeluqueriaSalonPublic } from "./peluqueria.types";
 
-type SalonRow = RowDataPacket & { id: number; slug: string; name: string; logo_url: string | null; schedule_json: string; services_json: string | null; theme: string | null };
+type SalonRow = RowDataPacket & { id: number; slug: string; name: string; logo_url: string | null; schedule_json: string; services_json: string | null; theme: string | null; gallery_enabled: number; gallery_json: string | null; policy_text: string | null };
+type StoredPhoto = { id: string; url: string; publicId: string };
+
+// Tope de fotos de "Mis trabajos" por local.
+const MAX_GALLERY_PHOTOS = 30;
+
+function parseGallery(raw: string | null): StoredPhoto[] {
+  if (!raw) return [];
+  try {
+    const list = JSON.parse(raw);
+    if (!Array.isArray(list)) return [];
+    return list.filter((item) => item && typeof item.id === "string" && typeof item.url === "string" && typeof item.publicId === "string");
+  } catch {
+    return [];
+  }
+}
+
+// data:image/jpeg|png|webp;base64,... (nada de svg ni html).
+function parsePhotoDataUri(value: string): { buffer: Buffer } | null {
+  const match = /^data:image\/(?:jpeg|png|webp);base64,(.+)$/s.exec(value.trim());
+  if (!match) return null;
+  const buffer = Buffer.from(match[1], "base64");
+  return buffer.length > 0 ? { buffer } : null;
+}
 type BarberRow = RowDataPacket & { id: number; name: string };
 type ReservationRow = RowDataPacket & {
   id: number;
@@ -53,11 +77,14 @@ function hashCancelToken(token: string) {
 
 @Injectable()
 export class PeluqueriaService {
-  constructor(private readonly databaseService: DatabaseService) {}
+  constructor(
+    private readonly databaseService: DatabaseService,
+    private readonly cloudinaryService: CloudinaryService
+  ) {}
 
   private async getSalonRow(slug: string): Promise<SalonRow> {
     const rows = await this.databaseService.query<SalonRow[]>(
-      `SELECT id, slug, name, logo_url, schedule_json, services_json, theme FROM saas_peluqueria_salons WHERE slug = ? LIMIT 1`,
+      `SELECT id, slug, name, logo_url, schedule_json, services_json, theme, gallery_enabled, gallery_json, policy_text FROM saas_peluqueria_salons WHERE slug = ? LIMIT 1`,
       [slug.trim().toLowerCase()]
     );
     if (!rows[0]) throw new NotFoundException("Peluquería no encontrada");
@@ -79,7 +106,9 @@ export class PeluqueriaService {
       barbers: barbers.map((barber) => ({ id: barber.id, name: barber.name })),
       schedule: parseSchedule(salon.schedule_json),
       services: parseServices(salon.services_json),
-      theme: salon.theme || "estandar"
+      theme: salon.theme || "estandar",
+      gallery: salon.gallery_enabled ? parseGallery(salon.gallery_json).map((photo) => photo.url) : [],
+      policy: salon.policy_text ? salon.policy_text : null
     };
   }
 
@@ -208,7 +237,7 @@ export class PeluqueriaService {
   // Configuracion del dueño: sus peluqueros (tambien los desactivados) y el
   // horario. Siempre filtrado por el local del dueño que inicio sesion.
   async getAdminSettings(salonId: number): Promise<PeluqueriaAdminSettings> {
-    const salons = await this.databaseService.query<RowDataPacket[]>(`SELECT schedule_json, theme FROM saas_peluqueria_salons WHERE id = ? LIMIT 1`, [salonId]);
+    const salons = await this.databaseService.query<RowDataPacket[]>(`SELECT schedule_json, theme, gallery_enabled, gallery_json FROM saas_peluqueria_salons WHERE id = ? LIMIT 1`, [salonId]);
     if (!salons[0]) throw new NotFoundException("Peluquería no encontrada");
     const barbers = await this.databaseService.query<(BarberRow & { active: number })[]>(
       `SELECT id, name, active FROM saas_peluqueria_barbers WHERE salon_id = ? ORDER BY active DESC, position ASC, id ASC`,
@@ -217,8 +246,48 @@ export class PeluqueriaService {
     return {
       schedule: parseSchedule(String(salons[0].schedule_json)),
       barbers: barbers.map((barber) => ({ id: barber.id, name: barber.name, active: Boolean(barber.active) })),
-      theme: salons[0].theme ? String(salons[0].theme) : "estandar"
+      theme: salons[0].theme ? String(salons[0].theme) : "estandar",
+      galleryEnabled: Boolean(salons[0].gallery_enabled),
+      gallery: parseGallery(salons[0].gallery_json as string | null).map((photo): PeluqueriaGalleryPhoto => ({ id: photo.id, url: photo.url }))
     };
+  }
+
+  // "Mis trabajos" (18/12/2026): la dueña sube fotos; viven en Cloudinary y en
+  // la base solo queda el link. Solo para locales con gallery_enabled = 1.
+  private async loadGallery(salonId: number): Promise<StoredPhoto[]> {
+    const rows = await this.databaseService.query<RowDataPacket[]>(`SELECT gallery_enabled, gallery_json FROM saas_peluqueria_salons WHERE id = ? LIMIT 1`, [salonId]);
+    if (!rows[0]) throw new NotFoundException("Peluquería no encontrada");
+    if (!rows[0].gallery_enabled) throw new BadRequestException("Este local no tiene la sección Mis trabajos.");
+    return parseGallery(rows[0].gallery_json as string | null);
+  }
+
+  private async saveGallery(salonId: number, photos: StoredPhoto[]) {
+    await this.databaseService.execute(`UPDATE saas_peluqueria_salons SET gallery_json = ? WHERE id = ?`, [photos.length ? JSON.stringify(photos) : null, salonId]);
+  }
+
+  async addGalleryPhoto(salonId: number, salonSlug: string, dataUri: string, userId: number | null = null): Promise<PeluqueriaAdminSettings> {
+    const photos = await this.loadGallery(salonId);
+    if (photos.length >= MAX_GALLERY_PHOTOS) throw new BadRequestException(`Podés tener hasta ${MAX_GALLERY_PHOTOS} fotos. Borrá alguna para subir otra.`);
+    const parsed = parsePhotoDataUri(dataUri);
+    if (!parsed) throw new BadRequestException("La foto debe ser una imagen JPG, PNG o WebP.");
+    if (!this.cloudinaryService.isConfigured()) throw new BadRequestException("El guardado de fotos no está disponible por ahora.");
+    const upload = await this.cloudinaryService.uploadBuffer(parsed.buffer, `peluqueria/${salonSlug}`, `trabajo-${randomBytes(6).toString("hex")}`);
+    const photo: StoredPhoto = { id: randomBytes(6).toString("hex"), url: this.cloudinaryService.optimizedUrl(upload.url), publicId: upload.publicId };
+    // Se vuelve a leer justo antes de guardar por si se subieron dos fotos a la vez.
+    const fresh = await this.loadGallery(salonId);
+    await this.saveGallery(salonId, [...fresh, photo]);
+    await this.logEvent(salonId, userId, "gallery_photo_added", null);
+    return this.getAdminSettings(salonId);
+  }
+
+  async deleteGalleryPhoto(salonId: number, photoId: string, userId: number | null = null): Promise<PeluqueriaAdminSettings> {
+    const photos = await this.loadGallery(salonId);
+    const target = photos.find((photo) => photo.id === photoId);
+    if (!target) throw new NotFoundException("Foto no encontrada");
+    await this.saveGallery(salonId, photos.filter((photo) => photo.id !== photoId));
+    await this.cloudinaryService.deleteByPublicId(target.publicId).catch(() => undefined);
+    await this.logEvent(salonId, userId, "gallery_photo_deleted", null);
+    return this.getAdminSettings(salonId);
   }
 
   // Estilo de colores del local (03/12/2026): lo elige el dueño y lo ven sus clientes.

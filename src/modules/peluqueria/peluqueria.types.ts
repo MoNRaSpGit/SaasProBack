@@ -31,7 +31,13 @@ export type PeluqueriaSalonPublic = {
   schedule: PeluqueriaSchedule;
   services: PeluqueriaServiceItem[];
   theme: string;
+  // "Mis trabajos" (18/12/2026): links de fotos (Cloudinary). Vacio = sin pestaña.
+  gallery: string[];
+  // Cartel de condiciones que la clienta acepta antes de reservar (null = no hay).
+  policy: string | null;
 };
+
+export type PeluqueriaGalleryPhoto = { id: string; url: string };
 
 export type PeluqueriaReservation = {
   id: number;
@@ -50,6 +56,8 @@ export type PeluqueriaAdminSettings = {
   schedule: PeluqueriaSchedule;
   barbers: Array<{ id: number; name: string; active: boolean }>;
   theme: string;
+  galleryEnabled: boolean;
+  gallery: PeluqueriaGalleryPhoto[];
 };
 
 export type PeluqueriaBusySlot = {
