@@ -1,3 +1,4 @@
+import { ChangeSalePaymentDto } from "./dto/change-payment.dto";
 import type { MarketUser } from "./market.types";
 import { CreatePointsClientDto } from "./dto/points.dto";
 import { MarketPointsService } from "./market-points.service";
@@ -132,6 +133,13 @@ export class MarketController {
     const result = await this.marketService.createSale(user, dto);
     const points = await this.awardPoints(user, dto.pointsClientId, result.item.id, result.item.totalAmount);
     return { ...result, points };
+  }
+
+  // Corregir efectivo <-> POS desde el Panel (19/12/2026).
+  @Patch("sales/:id/payment")
+  async changeSalePayment(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number, @Body() dto: ChangeSalePaymentDto) {
+    const user = await this.auth.require(authorization, { feature: "panel" });
+    return this.marketService.changeSalePayment(user, id, dto.paymentMethod);
   }
 
   // ---- Panel de control (todos; 18/12/2026 pedido explicito: la ganancia la ve tambien el operario) y Mes (solo administrador) ----

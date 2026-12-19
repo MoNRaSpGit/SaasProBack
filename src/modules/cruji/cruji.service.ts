@@ -434,6 +434,36 @@ export class CrujiService {
     return this.fresh(ws);
   }
 
+  // Cambia el medio de pago de un pedido (19/12/2026). Cuenta corriente: se vincula al cliente por
+  // nombre (lo crea si no existe). Cualquier otro medio: se desvincula de la cuenta.
+  private async changeOrderPayment(connection: PoolConnection, ws: number, id: string, payment: string, clientName?: string) {
+    const [rows] = await connection.query<(RowDataPacket & { client_name: string; phone: string; address: string; client_id: number | null })[]>(
+      `SELECT client_name, phone, address, client_id FROM saas_cruji_orders WHERE id = ? AND workspace_id = ?`,
+      [id, ws]
+    );
+    const order = rows[0];
+    if (!order) return;
+    if (payment !== "cuenta") {
+      await connection.query(`UPDATE saas_cruji_orders SET payment = ?, client_id = NULL WHERE id = ? AND workspace_id = ?`, [payment, id, ws]);
+      return;
+    }
+    const name = (clientName ?? order.client_name ?? "").trim();
+    if (!name) throw new BadRequestException("Para cuenta corriente elegí o escribí el nombre del cliente.");
+    const [found] = await connection.query<(RowDataPacket & { id: number; name: string })[]>(
+      `SELECT id, name FROM saas_cruji_clients WHERE workspace_id = ? AND LOWER(name) = LOWER(?) LIMIT 1`,
+      [ws, name]
+    );
+    let clientId = found[0]?.id ?? null;
+    if (!clientId) {
+      const [created] = await connection.query<ResultSetHeader>(
+        `INSERT INTO saas_cruji_clients (name, phone, address, workspace_id) VALUES (?, ?, ?, ?)`,
+        [name, order.phone ?? "", order.address ?? "", ws]
+      );
+      clientId = created.insertId;
+    }
+    await connection.query(`UPDATE saas_cruji_orders SET payment = 'cuenta', client_id = ?, client_name = ? WHERE id = ? AND workspace_id = ?`, [clientId, found[0]?.name ?? name, id, ws]);
+  }
+
   // Editar pedido (20/11/2026): reemplaza los productos y recalcula total y costo.
   // No se puede editar un pedido rechazado/anulado.
   async editOrder(ws: number, id: string, dto: EditCrujiOrderDto): Promise<CrujiStateResponse> {
@@ -448,6 +478,7 @@ export class CrujiService {
       await connection.query(`DELETE FROM saas_cruji_order_items WHERE order_id = ?`, [id]);
       await this.insertLines(connection, id, dto.lines);
       await connection.query(`UPDATE saas_cruji_orders SET total = ?, cost = ? WHERE id = ?`, [total, cost, id]);
+      if (dto.payment) await this.changeOrderPayment(connection, ws, id, dto.payment, dto.clientName);
       await this.syncOrderStock(connection, ws, id);
       await this.bump(ws, connection);
     });

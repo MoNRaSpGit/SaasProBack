@@ -1,5 +1,5 @@
 import type { PoolConnection } from "mysql2/promise";
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { ResultSetHeader, RowDataPacket } from "mysql2";
 import { DatabaseService } from "../../shared/database/database.service";
 import { CreateMarketProductDto } from "./dto/create-market-product.dto";
@@ -159,6 +159,28 @@ export class MarketService {
     const item = await this.databaseService.withTransaction((connection) => this.insertSale(connection, user, dto, shiftSessionId));
     this.eventsService.clearLiveCart(user);
     return { item };
+  }
+
+  // Cambia efectivo <-> POS en una venta (19/12/2026, el cliente se arrepintio de como pagaba). Queda
+  // anotado en Monitoreo. Si el turno de esa venta ya se cerro, solo el administrador puede.
+  async changeSalePayment(user: MarketUser, saleId: number, paymentMethod: "efectivo" | "tarjeta") {
+    const sales = tenantTable(user.tenantId, "sales");
+    const shifts = tenantTable(user.tenantId, "shift_sessions");
+    const rows = await this.databaseService.query<
+      (RowDataPacket & { payment_method: string; total_amount: string; status: string; closed_at: string | null })[]
+    >(
+      `SELECT s.payment_method, s.total_amount, s.status, h.closed_at FROM ${sales} s LEFT JOIN ${shifts} h ON h.id = s.shift_session_id WHERE s.id = ? LIMIT 1`,
+      [saleId]
+    );
+    const sale = rows[0];
+    if (!sale || sale.status !== "confirmed") throw new NotFoundException("Venta no encontrada.");
+    if (sale.payment_method === "credito") throw new BadRequestException("Las ventas a cuenta corriente no se cambian desde acá.");
+    if (sale.payment_method === paymentMethod) return { ok: true };
+    if (sale.closed_at && user.role !== "admin") throw new ConflictException("Ese turno ya se cerró. Lo puede cambiar el administrador.");
+    await this.databaseService.execute(`UPDATE ${sales} SET payment_method = ? WHERE id = ? AND payment_method <> 'credito'`, [paymentMethod, saleId]);
+    const label = (method: string) => (method === "tarjeta" ? "POS" : "Efectivo");
+    await this.eventsService.log(user, "payment_changed", `Venta de $${Number(sale.total_amount)}: ${label(sale.payment_method)} → ${label(paymentMethod)}`);
+    return { ok: true };
   }
 
   // Guarda la venta dentro de una transaccion ya abierta: fiar la usa para grabar venta y boleta juntas.

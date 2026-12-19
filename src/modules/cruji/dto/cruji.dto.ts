@@ -284,6 +284,17 @@ export class EditCrujiOrderDto {
   @ValidateNested({ each: true })
   @Type(() => CrujiOrderLineDto)
   lines!: CrujiOrderLineDto[];
+
+  // Cambiar el medio de pago (19/12/2026). Si no viene, queda el que tenia.
+  @IsOptional()
+  @IsIn(CRUJI_PAYMENTS)
+  payment?: (typeof CRUJI_PAYMENTS)[number];
+
+  // Con pago "cuenta": a nombre de quien se anota (si no existe, se crea).
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  clientName?: string;
 }
 
 // Login (20/11/2026)
