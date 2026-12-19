@@ -144,3 +144,19 @@ export type MarketEvent = { id: number; kind: string; summary: string; userName:
 export type MarketPointsClient = { id: number; name: string; phone: string | null; points: number; createdAt: string };
 // Lo que paso con los puntos en una venta (va al ticket): "Tenia 20, sumo +5, ahora 25".
 export type MarketPointsAward = { clientId: number; clientName: string; before: number; added: number; after: number };
+
+// Ticket de cierre de caja de un turno (19/12/2026).
+export type MarketShiftReport = {
+  session: MarketShiftSession;
+  note: string | null;
+  expectedCash: number;
+  cash: { total: number; count: number };
+  card: { total: number; count: number };
+  credit: { total: number; count: number };
+  cashPayments: MarketCashPayment[];
+  cashPaymentsTotal: number;
+  credits: { clientName: string; amount: number }[];
+  accountPayments: { clientName: string; amount: number }[];
+  accountPaymentsTotal: number;
+  totalOwed: number;
+};

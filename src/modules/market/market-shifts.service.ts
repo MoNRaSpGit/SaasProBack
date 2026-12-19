@@ -5,7 +5,7 @@ import { CloseShiftDto, CreateCashPaymentDto, OpenShiftDto, SaveShiftsDto } from
 import { MarketEventsService } from "./market-events.service";
 import { tenantTable } from "./market-schema";
 import { buildDayRangeUtc, getTodayDateLabel } from "./market.dateUtils";
-import type { MarketCashBox, MarketCashPayment, MarketShift, MarketShiftSession, MarketUser } from "./market.types";
+import type { MarketCashBox, MarketCashPayment, MarketShift, MarketShiftReport, MarketShiftSession, MarketUser } from "./market.types";
 
 type ShiftRow = RowDataPacket & { id: number; name: string; sort_order: number; active: number };
 type SessionRow = RowDataPacket & {
@@ -142,6 +142,71 @@ export class MarketShiftsService {
     const diffText = diff === 0 ? "caja justa" : diff > 0 ? `sobran $${diff}` : `faltan $${Math.abs(diff)}`;
     await this.eventsService.log(user, "shift_close", `Cerró ${current.shiftName}: contó $${dto.countedCash}, esperado $${expected} (${diffText})`);
     return closed;
+  }
+
+  // Ticket de cierre de caja (19/12/2026): todo lo que paso en UN turno. El administrador ve
+  // cualquier turno; el operario solo los suyos. No lleva ganancia.
+  async sessionReport(user: MarketUser, sessionId: number): Promise<MarketShiftReport> {
+    const session = await this.getSession(user.tenantId, sessionId);
+    if (user.role !== "admin" && session.userId !== user.userId) throw new NotFoundException("Turno no encontrado.");
+    const table = (name: Parameters<typeof tenantTable>[1]) => tenantTable(user.tenantId, name);
+
+    const sales = await this.databaseService.query<(RowDataPacket & { payment_method: string; total: string; count: number })[]>(
+      `SELECT payment_method, COALESCE(SUM(total_amount), 0) AS total, COUNT(*) AS count FROM ${table("sales")}
+       WHERE shift_session_id = ? AND status = 'confirmed' GROUP BY payment_method`,
+      [sessionId]
+    );
+    const byMethod = (method: string) => {
+      const row = sales.find((item) => item.payment_method === method);
+      return { total: Number(row?.total ?? 0), count: Number(row?.count ?? 0) };
+    };
+    const cashPayments = await this.databaseService.query<CashPaymentRow[]>(
+      `SELECT ${CASH_PAYMENT_COLUMNS} FROM ${table("cash_payments")} WHERE shift_session_id = ? AND voided_at IS NULL ORDER BY created_at ASC, id ASC`,
+      [sessionId]
+    );
+    // Lo fiado en el turno: boletas cuya venta es de este turno.
+    const credits = await this.databaseService.query<(RowDataPacket & { name: string; total: string })[]>(
+      `SELECT c.name, e.total FROM ${table("account_entries")} e
+       JOIN ${table("sales")} s ON s.id = e.sale_id
+       JOIN ${table("clients")} c ON c.id = e.client_id
+       WHERE s.shift_session_id = ? AND s.status = 'confirmed' AND e.voided_at IS NULL ORDER BY e.id ASC`,
+      [sessionId]
+    );
+    const collected = await this.databaseService.query<(RowDataPacket & { name: string; amount: string })[]>(
+      `SELECT c.name, p.amount FROM ${table("account_payments")} p
+       JOIN ${table("clients")} c ON c.id = p.client_id
+       WHERE p.shift_session_id = ? AND p.voided_at IS NULL ORDER BY p.id ASC`,
+      [sessionId]
+    );
+    // Lo que deben HOY todos los clientes (cuentas abiertas), no solo lo de este turno.
+    const open = "closed_by_payment_id IS NULL AND voided_at IS NULL";
+    const owed = await this.databaseService.query<(RowDataPacket & { charged: string; paid: string })[]>(
+      `SELECT (SELECT COALESCE(SUM(total), 0) FROM ${table("account_entries")} WHERE ${open}) AS charged,
+              (SELECT COALESCE(SUM(amount), 0) FROM ${table("account_payments")} WHERE ${open}) AS paid`
+    );
+
+    const totals = await this.sessionTotals(user.tenantId, sessionId);
+    const liveExpected = (cents(session.openingCash) + totals.cash + totals.payments - totals.cashOut) / 100;
+    const expected = session.expectedCash ?? liveExpected;
+    const noteRows = await this.databaseService.query<(RowDataPacket & { note: string | null })[]>(
+      `SELECT note FROM ${table("shift_sessions")} WHERE id = ?`,
+      [sessionId]
+    );
+
+    return {
+      session,
+      note: noteRows[0]?.note ?? null,
+      expectedCash: expected,
+      cash: byMethod("efectivo"),
+      card: byMethod("tarjeta"),
+      credit: byMethod("credito"),
+      cashPayments: cashPayments.map(mapCashPayment),
+      cashPaymentsTotal: totals.cashOut / 100,
+      credits: credits.map((row) => ({ clientName: row.name, amount: Number(row.total) })),
+      accountPayments: collected.map((row) => ({ clientName: row.name, amount: Number(row.amount) })),
+      accountPaymentsTotal: totals.payments / 100,
+      totalOwed: (cents(owed[0]?.charged ?? 0) - cents(owed[0]?.paid ?? 0)) / 100
+    };
   }
 
   // Cierre de caja (admin): turnos del dia con su resumen. Sin `date` es hoy (Montevideo).

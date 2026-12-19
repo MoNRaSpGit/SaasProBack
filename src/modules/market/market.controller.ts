@@ -207,6 +207,13 @@ export class MarketController {
     return { session: await this.shiftsService.closeShift(user, dto) };
   }
 
+  // Ticket de cierre de un turno (el operario, solo los suyos).
+  @Get("shifts/sessions/:id/report")
+  async shiftReport(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number) {
+    const user = await this.auth.require(authorization, { feature: "shifts" });
+    return this.shiftsService.sessionReport(user, id);
+  }
+
   // Cierre de caja del dia (administrador).
   @Get("shifts/day")
   async shiftsDay(@Headers("authorization") authorization: string | undefined, @Query("date") date?: string) {

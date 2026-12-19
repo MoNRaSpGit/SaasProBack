@@ -52,7 +52,10 @@ Idempotente. Las claves NO se guardan en el repo. El login no distingue mayúscu
 - Un operario, al entrar, elige turno y declara la **caja inicial**. Si el comercio tiene turnos
   configurados y el operario no abrió el suyo, **no puede vender** (409). El admin vende sin turno.
 - Cierre (`POST /market/shifts/close`): el operario cuenta el efectivo **a ciegas** (no ve lo esperado).
-  Esperado = caja inicial + ventas en efectivo + cobros de cuenta del turno. La diferencia la ve el admin.
+  Esperado = caja inicial + ventas en efectivo + cobros de cuenta - pagos de la caja del turno.
+- Ticket de cierre (19/12/2026, `GET /market/shifts/sessions/:id/report`): ya cerrado, el operario ve
+  e imprime el resumen de SU turno (incluye lo esperado y la diferencia). El admin lo reimprime desde
+  Turnos y caja. Sin ganancia. Front: `services/market.closeTicket.ts`.
 - Los cobros de cuenta se asumen en efectivo.
 
 ## Monitoreo (solo admin)
