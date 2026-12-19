@@ -33,6 +33,8 @@ const INCLUDED_SAUCES = 0;
 const EXTRA_SAUCE_PRICE = 40;
 // "Reforzado" (19/12/2026): +$100 en cualquier producto (igual que cruji.menu.ts del front y la web).
 const REINFORCED_PRICE = 100;
+// Envio de los pedidos web con delivery (19/12/2026). Mismo valor que la web.
+const WEB_SHIPPING_PRICE = 60;
 const WEB_PER_IP = { max: 5, windowMs: 10 * 60 * 1000 };
 const WEB_GLOBAL = { max: 60, windowMs: 60 * 60 * 1000 };
 
@@ -94,6 +96,9 @@ export class CrujiService {
         removed: swapTo && choice ? [choice[0]] : []
       };
     });
+
+    // El envio va como renglon aparte, igual que en el sistema (es plata del repartidor).
+    if (dto.mode === "delivery") lines.push({ productId: "envio", name: "Costo de envío", price: WEB_SHIPPING_PRICE, qty: 1, extras: [], removed: [] });
 
     const reply = await this.createOrder(WEB_WORKSPACE, {
       channel: "web",
