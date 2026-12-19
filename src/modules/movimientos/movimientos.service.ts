@@ -18,7 +18,7 @@ export type MovimientosDetailItem = {
   time: string;
   label: string;
   detail: string;
-  kind?: "credito" | "pago" | "referido" | "llegada" | "accion" | "mensaje";
+  kind?: "credito" | "pago" | "referido" | "llegada" | "accion" | "mensaje" | "costo";
   // Mensaje de la web: WhatsApp que dejaron para responderles.
   phone?: string;
   // Web de Logic Lab: lo que hizo esa persona, en orden.
@@ -754,6 +754,8 @@ export class MovimientosService {
       .map((event) => ({
         time: formatMontevideoTime(event.t),
         label: event.label,
+        // Reservas (19/12/2026): activo/desactivo algo que se COBRA aparte -> renglon dorado.
+        ...(event.kind ? { kind: event.kind } : {}),
         // Con un solo local elegido no hace falta repetir de cual es.
         detail: client && client !== GYM_OTHERS_KEY ? event.detail : `${event.detail} · ${event.salon}`
       }));
@@ -776,7 +778,7 @@ export class MovimientosService {
     return [...clients, { key: GYM_OTHERS_KEY, label: "Admin (nosotros)", count: others }];
   }
 
-  private async reservasEvents(dayLabel?: string) {
+  private async reservasEvents(dayLabel?: string): Promise<Array<{ t: string; slug: string; salon: string; label: string; detail: string; kind?: "costo" }>> {
     const { start, end } = dayRangeUtc(dayLabel);
     const [reservations, clients, logins, taps] = await Promise.all([
       this.databaseService.query<
@@ -833,7 +835,18 @@ export class MovimientosService {
       slot_opened: "Abrió un turno",
       login: "Ingreso del dueño",
       logout: "Cerró sesión",
-      reset_demo: "Reseteó la demo"
+      reset_demo: "Reseteó la demo",
+      // Activaciones del dueño (19/12/2026). feature_on/off = funciones con costo (borde dorado).
+      feature_on: "💰 Activó un servicio con costo",
+      feature_off: "💰 Desactivó un servicio con costo",
+      policy_on: "Activó el cartel de condiciones",
+      policy_off: "Desactivó el cartel de condiciones",
+      policy_text: "Cambió el texto del cartel",
+      prices_shown: "Muestra los precios",
+      prices_hidden: "Ocultó los precios",
+      prices_changed: "Cambió la lista de precios",
+      day_closed: "Marcó un día que no trabaja",
+      day_opened: "Volvió a abrir un día"
     };
     // La reserva a mano ya aparece como reserva (con otra etiqueta): el
     // evento solo sirve para marcarla.
@@ -846,7 +859,8 @@ export class MovimientosService {
           slug: row.slug,
           salon: row.salon,
           label: TAP_LABELS[row.event] ?? row.event,
-          detail: [row.detail, row.username].filter(Boolean).join(" · ") || "cliente"
+          detail: [row.detail, row.username].filter(Boolean).join(" · ") || "cliente",
+          kind: row.event === "feature_on" || row.event === "feature_off" ? ("costo" as const) : undefined
         })),
       ...reservations.map((row) => ({
         t: row.t,

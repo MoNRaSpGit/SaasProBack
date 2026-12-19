@@ -1,3 +1,4 @@
+import { SavePeluqueriaServicesDto, UpdatePeluqueriaActivationsDto } from "./dto/update-activations.dto";
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { createHash, randomBytes } from "crypto";
 import { ResultSetHeader, RowDataPacket } from "mysql2";
@@ -7,9 +8,16 @@ import { CreatePeluqueriaOwnerReservationDto } from "./dto/create-owner-reservat
 import { CreatePeluqueriaReservationDto } from "./dto/create-peluqueria-reservation.dto";
 import { SavePeluqueriaScheduleDto } from "./dto/save-peluqueria-schedule.dto";
 import { addDays, buildSlotsForWeekday, DAYS_AHEAD, isValidSlot, lockedOptionalTimes, montevideoNow, overlappingSlots, weekdayOf, normalizePhone, parseSchedule, parseServices, serviceLabel, validateScheduleInput } from "./peluqueria-schedule";
-import { PeluqueriaAdminSettings, PeluqueriaBusySlot, PeluqueriaGalleryPhoto, PeluqueriaReservation, PeluqueriaSalonPublic } from "./peluqueria.types";
+import { PeluqueriaAdminSettings, PeluqueriaBusySlot, PeluqueriaGalleryPhoto, PeluqueriaReservation, PeluqueriaSalonPublic, PeluqueriaServiceItem } from "./peluqueria.types";
 
-type SalonRow = RowDataPacket & { id: number; slug: string; name: string; logo_url: string | null; schedule_json: string; services_json: string | null; theme: string | null; gallery_enabled: number; gallery_json: string | null; policy_text: string | null };
+type SalonRow = RowDataPacket & { id: number; slug: string; name: string; logo_url: string | null; schedule_json: string; services_json: string | null; theme: string | null; gallery_enabled: number; gallery_json: string | null; policy_text: string | null; policy_enabled: number; show_prices: number };
+
+// Activaciones (19/12/2026): funciones que el dueño prende o apaga. Las que tienen COSTO se avisan a
+// nosotros en Movimientos (borde dorado) para sumarlas a la cuota.
+const PAID_FEATURES: Record<string, { label: string; monthly: number }> = {
+  gallery: { label: "Mis trabajos", monthly: 100 }
+};
+const DEFAULT_POLICY_TEXT = "Para cancelar, avisá con 24 horas de anticipación. Si no, tendrá un costo del 50% del servicio.";
 type StoredPhoto = { id: string; url: string; publicId: string };
 
 // Tope de fotos de "Mis trabajos" por local.
@@ -84,7 +92,7 @@ export class PeluqueriaService {
 
   private async getSalonRow(slug: string): Promise<SalonRow> {
     const rows = await this.databaseService.query<SalonRow[]>(
-      `SELECT id, slug, name, logo_url, schedule_json, services_json, theme, gallery_enabled, gallery_json, policy_text FROM saas_peluqueria_salons WHERE slug = ? LIMIT 1`,
+      `SELECT id, slug, name, logo_url, schedule_json, services_json, theme, gallery_enabled, gallery_json, policy_text, policy_enabled, show_prices FROM saas_peluqueria_salons WHERE slug = ? LIMIT 1`,
       [slug.trim().toLowerCase()]
     );
     if (!rows[0]) throw new NotFoundException("Peluquería no encontrada");
@@ -105,11 +113,12 @@ export class PeluqueriaService {
       logoUrl: salon.logo_url,
       barbers: barbers.map((barber) => ({ id: barber.id, name: barber.name })),
       schedule: { ...parseSchedule(salon.schedule_json), closedDates: await this.listClosedDays(salon.id) },
-      services: parseServices(salon.services_json),
+      // Precios ocultos (Activaciones): los servicios se ven igual, pero sin precio.
+      services: salon.show_prices ? parseServices(salon.services_json) : parseServices(salon.services_json).map((item) => ({ ...item, price: null })),
       theme: salon.theme || "estandar",
       galleryEnabled: Boolean(salon.gallery_enabled),
       gallery: salon.gallery_enabled ? parseGallery(salon.gallery_json).map((photo) => photo.url) : [],
-      policy: salon.policy_text ? salon.policy_text : null
+      policy: salon.policy_enabled && salon.policy_text ? salon.policy_text : null
     };
   }
 
@@ -144,6 +153,81 @@ export class PeluqueriaService {
       for (const time of buildSlotsForWeekday(schedule, weekdayOf(date))) closedDaySlots.push({ date, time });
     }
     return [...taken, ...closed, ...lockedSlots, ...closedDaySlots];
+  }
+
+  // ---- Activaciones del dueño (19/12/2026) ----
+  async updateActivations(salonId: number, userId: number | null, dto: UpdatePeluqueriaActivationsDto): Promise<PeluqueriaAdminSettings> {
+    const rows = await this.databaseService.query<RowDataPacket[]>(
+      `SELECT gallery_enabled, policy_enabled, policy_text, show_prices FROM saas_peluqueria_salons WHERE id = ? LIMIT 1`,
+      [salonId]
+    );
+    if (!rows[0]) throw new NotFoundException("Peluquería no encontrada");
+    const before = rows[0];
+    const sets: string[] = [];
+    const params: (string | number)[] = [];
+    const events: Array<[string, string]> = [];
+    if (dto.galleryEnabled !== undefined && dto.galleryEnabled !== Boolean(before.gallery_enabled)) {
+      sets.push("gallery_enabled = ?");
+      params.push(dto.galleryEnabled ? 1 : 0);
+      const paid = PAID_FEATURES.gallery;
+      events.push(dto.galleryEnabled ? ["feature_on", `${paid.label} (+$${paid.monthly} por mes)`] : ["feature_off", `${paid.label} (se descuentan $${paid.monthly} por mes)`]);
+    }
+    if (dto.policyText !== undefined) {
+      const text = dto.policyText.trim();
+      if (!text) throw new BadRequestException("El cartel no puede quedar vacío.");
+      if (text !== (before.policy_text ?? "")) {
+        sets.push("policy_text = ?");
+        params.push(text);
+        events.push(["policy_text", text.slice(0, 120)]);
+      }
+    }
+    if (dto.policyEnabled !== undefined && dto.policyEnabled !== Boolean(before.policy_enabled)) {
+      sets.push("policy_enabled = ?");
+      params.push(dto.policyEnabled ? 1 : 0);
+      // Al prenderlo por primera vez sin texto, queda el texto de ejemplo.
+      if (dto.policyEnabled && !before.policy_text && dto.policyText === undefined) {
+        sets.push("policy_text = ?");
+        params.push(DEFAULT_POLICY_TEXT);
+      }
+      events.push([dto.policyEnabled ? "policy_on" : "policy_off", "Cartel de condiciones"]);
+    }
+    if (dto.showPrices !== undefined && dto.showPrices !== Boolean(before.show_prices)) {
+      sets.push("show_prices = ?");
+      params.push(dto.showPrices ? 1 : 0);
+      events.push([dto.showPrices ? "prices_shown" : "prices_hidden", "Precios"]);
+    }
+    if (sets.length) {
+      await this.databaseService.execute(`UPDATE saas_peluqueria_salons SET ${sets.join(", ")} WHERE id = ?`, [...params, salonId]);
+      for (const [event, detail] of events) await this.logEvent(salonId, userId, event, detail);
+    }
+    return this.getAdminSettings(salonId);
+  }
+
+  // Lista de precios que edita el dueño (19/12/2026). Se respetan los ids que ya existen (las reservas
+  // viejas guardan el texto del servicio, no el id, asi que cambiar nombres o precios no rompe nada).
+  async saveServices(salonId: number, userId: number | null, dto: SavePeluqueriaServicesDto): Promise<PeluqueriaAdminSettings> {
+    const used = new Set<string>();
+    const slugify = (text: string) =>
+      text
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "")
+        .slice(0, 24) || "item";
+    const services: PeluqueriaServiceItem[] = dto.services.map((item) => {
+      const group = item.group.trim();
+      const name = item.name.trim();
+      if (!group || !name) throw new BadRequestException("Cada servicio necesita grupo y nombre.");
+      let id = item.id?.trim() || `${slugify(group)}-${slugify(name)}`;
+      for (let n = 2; used.has(id); n += 1) id = `${slugify(group)}-${slugify(name)}-${n}`;
+      used.add(id);
+      const price = item.price === null || item.price === undefined ? null : Math.round(Number(item.price) * 100) / 100;
+      return { id, group, name, price };
+    });
+    await this.databaseService.execute(`UPDATE saas_peluqueria_salons SET services_json = ? WHERE id = ?`, [services.length ? JSON.stringify(services) : null, salonId]);
+    await this.logEvent(salonId, userId, "prices_changed", `${services.length} servicios`);
+    return this.getAdminSettings(salonId);
   }
 
   // ---- Dias que el local no trabaja (19/12/2026) ----
@@ -273,7 +357,10 @@ export class PeluqueriaService {
   // Configuracion del dueño: sus peluqueros (tambien los desactivados) y el
   // horario. Siempre filtrado por el local del dueño que inicio sesion.
   async getAdminSettings(salonId: number): Promise<PeluqueriaAdminSettings> {
-    const salons = await this.databaseService.query<RowDataPacket[]>(`SELECT schedule_json, theme, gallery_enabled, gallery_json FROM saas_peluqueria_salons WHERE id = ? LIMIT 1`, [salonId]);
+    const salons = await this.databaseService.query<RowDataPacket[]>(
+      `SELECT schedule_json, theme, gallery_enabled, gallery_json, policy_text, policy_enabled, show_prices, services_json FROM saas_peluqueria_salons WHERE id = ? LIMIT 1`,
+      [salonId]
+    );
     if (!salons[0]) throw new NotFoundException("Peluquería no encontrada");
     const barbers = await this.databaseService.query<(BarberRow & { active: number })[]>(
       `SELECT id, name, active FROM saas_peluqueria_barbers WHERE salon_id = ? ORDER BY active DESC, position ASC, id ASC`,
@@ -282,6 +369,10 @@ export class PeluqueriaService {
     return {
       schedule: parseSchedule(String(salons[0].schedule_json)),
       closedDates: await this.listClosedDays(salonId),
+      policyEnabled: Boolean(salons[0].policy_enabled),
+      policyText: salons[0].policy_text ? String(salons[0].policy_text) : DEFAULT_POLICY_TEXT,
+      showPrices: Boolean(salons[0].show_prices),
+      services: parseServices(salons[0].services_json as string | null),
       barbers: barbers.map((barber) => ({ id: barber.id, name: barber.name, active: Boolean(barber.active) })),
       theme: salons[0].theme ? String(salons[0].theme) : "estandar",
       galleryEnabled: Boolean(salons[0].gallery_enabled),

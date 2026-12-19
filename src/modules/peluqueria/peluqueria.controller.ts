@@ -1,3 +1,4 @@
+import { SavePeluqueriaServicesDto, UpdatePeluqueriaActivationsDto } from "./dto/update-activations.dto";
 import {
   BadRequestException,
   Body,
@@ -261,6 +262,20 @@ export class PeluqueriaController {
   async setClosedSlot(@Headers("authorization") authorization: string | undefined, @Body() dto: SetPeluqueriaClosedSlotDto) {
     const owner = await this.requireOwner(authorization);
     return this.peluqueriaService.setClosedSlot(owner.salonId, owner.id, dto.date, dto.time, dto.closed);
+  }
+
+  // Activaciones (19/12/2026): cartel de condiciones, precios visibles y Mis trabajos.
+  @Put("admin/activations")
+  async updateActivations(@Headers("authorization") authorization: string | undefined, @Body() dto: UpdatePeluqueriaActivationsDto) {
+    const owner = await this.requireOwner(authorization);
+    return this.peluqueriaService.updateActivations(owner.salonId, owner.id, dto);
+  }
+
+  // Lista de precios editada por el dueño (19/12/2026).
+  @Put("admin/services")
+  async saveServices(@Headers("authorization") authorization: string | undefined, @Body() dto: SavePeluqueriaServicesDto) {
+    const owner = await this.requireOwner(authorization);
+    return this.peluqueriaService.saveServices(owner.salonId, owner.id, dto);
   }
 
   // Dias que el local no trabaja (19/12/2026): marcar o desmarcar una fecha.
