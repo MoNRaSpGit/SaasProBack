@@ -1,4 +1,4 @@
-import { IsString, MaxLength, MinLength } from "class-validator";
+import { IsBoolean, IsOptional, IsString, MaxLength, MinLength } from "class-validator";
 
 export class LoginMarketUserDto {
   @IsString()
@@ -10,4 +10,9 @@ export class LoginMarketUserDto {
   @MinLength(1)
   @MaxLength(100)
   password!: string;
+
+  // "Entrar igual": sacar de la sesion al que este usando este usuario.
+  @IsOptional()
+  @IsBoolean()
+  force?: boolean;
 }

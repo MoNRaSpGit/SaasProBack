@@ -346,6 +346,15 @@ export class MarketShiftsService {
     return cents(session.openingCash) + totals.cash + totals.payments - totals.cashOut;
   }
 
+  // Si se corrige o elimina una venta de un turno YA cerrado, se rehace lo esperado de ese cierre.
+  async refreshExpectedCash(tenantId: number, sessionId: number): Promise<void> {
+    if (!sessionId) return;
+    const session = await this.getSession(tenantId, sessionId);
+    if (!session.closedAt) return;
+    const expected = (await this.expectedCashCents(tenantId, session)) / 100;
+    await this.databaseService.execute(`UPDATE ${tenantTable(tenantId, "shift_sessions")} SET expected_cash = ? WHERE id = ?`, [expected, sessionId]);
+  }
+
   // ---- Pagos que salen de la caja (18/12/2026) ----
   // Se anotan en el turno de quien paga; si no tiene turno abierto (ej: el administrador), en el turno
   // abierto mas reciente del comercio, asi se descuenta de la caja que esta funcionando.

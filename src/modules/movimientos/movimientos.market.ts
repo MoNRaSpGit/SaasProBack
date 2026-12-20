@@ -29,6 +29,7 @@ const EVENT_LABELS: Record<string, string> = {
   client_deleted: "Cliente borrado",
   points_client: "Cliente de puntos nuevo",
   payment_changed: "Cambió el medio de pago",
+  sale_deleted: "Eliminó una venta",
   shifts_config: "Configuró los turnos"
 };
 

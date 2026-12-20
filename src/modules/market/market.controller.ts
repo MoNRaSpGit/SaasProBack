@@ -10,7 +10,7 @@ import { CreateMarketProductDto } from "./dto/create-market-product.dto";
 import { CreateMarketSaleDto } from "./dto/create-market-sale.dto";
 import { LiveCartDto } from "./dto/live-cart.dto";
 import { LoginMarketUserDto } from "./dto/login-market-user.dto";
-import { OperatorLoginDto } from "./dto/market-device.dto";
+import { DeviceAdminLoginDto, OperatorLoginDto } from "./dto/market-device.dto";
 import { CloseShiftDto, CreateCashPaymentDto, OpenShiftDto, SaveShiftsDto } from "./dto/shifts.dto";
 import { SignQzRequestDto } from "./dto/sign-qz-request.dto";
 import { UpdateMarketProductDto } from "./dto/update-market-product.dto";
@@ -71,9 +71,23 @@ export class MarketController {
   @HttpCode(HttpStatus.OK)
   @Post("auth/operator")
   async operatorLogin(@Body() dto: OperatorLoginDto) {
-    const result = await this.auth.loginOperatorWithDevice(dto.deviceKey);
+    const result = await this.auth.loginOperatorWithDevice(dto.deviceKey, dto.force === true);
     await this.eventsService.log(result.user, "login", "Entró como operario");
     return result;
+  }
+
+  @HttpCode(HttpStatus.OK)
+  @Post("auth/device-admin")
+  async deviceAdminLogin(@Body() dto: DeviceAdminLoginDto) {
+    const result = await this.auth.loginAdminWithDevice(dto.deviceKey, dto.password, dto.force === true);
+    await this.eventsService.log(result.user, "login", "Inició sesión (admin)");
+    return result;
+  }
+
+  @Get("session/ping")
+  async ping(@Headers("authorization") authorization: string | undefined) {
+    await this.auth.ping(authorization);
+    return { ok: true };
   }
 
   @HttpCode(HttpStatus.OK)
@@ -140,6 +154,13 @@ export class MarketController {
   async changeSalePayment(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number, @Body() dto: ChangeSalePaymentDto) {
     const user = await this.auth.require(authorization, { feature: "panel" });
     return this.marketService.changeSalePayment(user, id, dto.paymentMethod);
+  }
+
+  // Eliminar una venta mal hecha: solo el administrador (20/12/2026).
+  @Delete("sales/:id")
+  async cancelSale(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number) {
+    const user = await this.auth.require(authorization, { feature: "panel", admin: true });
+    return this.marketService.cancelSale(user, id);
   }
 
   // ---- Panel de control (todos; 18/12/2026 pedido explicito: la ganancia la ve tambien el operario) y Mes (solo administrador) ----

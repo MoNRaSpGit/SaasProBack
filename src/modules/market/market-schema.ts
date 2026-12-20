@@ -9,7 +9,7 @@
 // agregar el paso en MARKET_UPGRADES y correr scripts/upgrade-market-tenants.js (recorre todos
 // los clientes). Los CREATE son idempotentes (IF NOT EXISTS).
 
-export const MARKET_SCHEMA_VERSION = 3;
+export const MARKET_SCHEMA_VERSION = 4;
 
 export type MarketTable =
   | "products"
@@ -108,6 +108,7 @@ const TABLES_DDL: Array<[MarketTable, string]> = [
       unit_price DECIMAL(12,2) NOT NULL,
       quantity INT UNSIGNED NOT NULL,
       line_total DECIMAL(12,2) NOT NULL,
+      stock_taken DECIMAL(12,2) NULL,
       created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       PRIMARY KEY (id),
       KEY idx_{p}sale_items_sale (sale_id),
@@ -231,6 +232,8 @@ const TABLES_DDL: Array<[MarketTable, string]> = [
 // Pasos para clientes que ya existen cuando se sube MARKET_SCHEMA_VERSION. La clave es la
 // version a la que se llega; el valor, las sentencias ({p} = prefijo).
 export const MARKET_UPGRADES: Record<number, string[]> = {
+  // v4 (20/12/2026): cuanto stock desconto cada renglon, para devolverlo al eliminar una venta.
+  4: [`ALTER TABLE {p}sale_items ADD COLUMN stock_taken DECIMAL(12,2) NULL`],
   // v3 (19/12/2026): puntos de clientes (pestana Puntos).
   3: [
     `CREATE TABLE IF NOT EXISTS {p}points_clients (
