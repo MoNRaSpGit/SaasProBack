@@ -1,3 +1,4 @@
+import { loadMarketTenants, marketEvents, marketLastActivity, marketNumbers } from "./movimientos.market";
 import { Injectable, Logger } from "@nestjs/common";
 import { RowDataPacket } from "mysql2";
 import { DatabaseService } from "../../shared/database/database.service";
@@ -5,11 +6,12 @@ import { dayRangeUtc, epochRangeMs, extractEpoch, formatMontevideoTime } from ".
 
 // clients: sub-tarjetas por cliente (hoy solo Gym, 23/10/2026: "entro a
 // Gym y me sale Ale Gym y Pablo M").
-export type MovimientosClientSummary = { key: string; label: string; count: number };
+export type MovimientosClientSummary = { key: string; label: string; count: number; stats?: MovimientosStat[]; accounts?: MovimientosAccount[] };
+export type MovimientosAccount = { name: string; balance: number };
 export type MovimientosVisitStats = { visits: number; views: number; carts: number; whatsapp: number };
-export type MovimientosAppSummary = { key: string; label: string; count: number; clients?: MovimientosClientSummary[]; visitsToday?: number; visitStats?: MovimientosVisitStats; referrals?: { visits: number; whatsapp: number }; breakdown?: MovimientosBreakdown[]; lastAt?: string | null; unavailable?: boolean; stats?: MovimientosStat[]; ranking?: MovimientosRanking[] };
+export type MovimientosAppSummary = { key: string; label: string; count: number; clients?: MovimientosClientSummary[]; visitsToday?: number; visitStats?: MovimientosVisitStats; referrals?: { visits: number; whatsapp: number }; accounts?: MovimientosAccount[]; breakdown?: MovimientosBreakdown[]; lastAt?: string | null; unavailable?: boolean; stats?: MovimientosStat[]; ranking?: MovimientosRanking[] };
 // Totales del dia y por rubro (web de Logic Lab).
-export type MovimientosStat = { label: string; value: number };
+export type MovimientosStat = { label: string; value: number; money?: boolean; home?: boolean };
 export type MovimientosRanking = { label: string; videos: number; completed: number; quotes: number; whatsapp: number };
 // Que paso en el dia, agrupado ("Venta" x2, "Pago de cuenta" x1).
 export type MovimientosBreakdown = { label: string; count: number; kind?: MovimientosDetailItem["kind"] };
@@ -353,7 +355,8 @@ export class MovimientosService {
       { key: "juez", label: "Juez" },
       { key: "camiones", label: "Camiones" },
       { key: "oriol", label: "Oriol · cuenta corriente" },
-      { key: "reservas", label: "Reservas" }
+      { key: "reservas", label: "Reservas" },
+      { key: "market", label: "Market" }
     ];
     return Promise.all(apps.map((app) => this.summarizeApp(app.key, app.label, dayLabel)));
   }
@@ -378,6 +381,7 @@ export class MovimientosService {
     if (key === "gym") return this.countGymByClient(dayLabel);
     if (key === "agro") return this.countAgroByClient(dayLabel);
     if (key === "reservas") return this.countReservasByClient(dayLabel);
+    if (key === "market") return this.countMarketByClient(dayLabel);
     return undefined;
   }
 
@@ -386,6 +390,7 @@ export class MovimientosService {
     if (key === "logiclab") return this.logiclabNumbers(dayLabel);
     if (key === "menu") return this.menuNumbers(dayLabel);
     if (key === "cruji") return this.crujiNumbers(dayLabel);
+    if (key === "market") return this.marketSummary(dayLabel);
     if (key !== "qq" && key !== "ropa") return {};
     const [visitStats, referrals] = await Promise.all([
       this.countVisits(key === "qq" ? "saas_qq_audit_log" : "saas_ropa_audit_log", dayLabel),
@@ -427,6 +432,7 @@ export class MovimientosService {
       const last = events.reduce((max, event) => Math.max(max, event.t), login ? Date.parse(login) : 0);
       return last ? new Date(last).toISOString() : null;
     }
+    if (key === "market") return marketLastActivity(this.databaseService);
     // Tablas y columnas fijas de este archivo (nunca del pedido).
     // El tercer dato filtra lo que no cuenta (mismo criterio que el detalle).
     const sources: Record<string, Array<[string, string, string?]>> = {
@@ -686,6 +692,8 @@ export class MovimientosService {
         return this.detailLogiclab(dayLabel);
       case "reservas":
         return this.detailReservas(dayLabel, client);
+      case "market":
+        return this.detailMarket(dayLabel, client);
       case "eme":
         return this.detailEme(dayLabel);
       case "cruji":
@@ -744,6 +752,48 @@ export class MovimientosService {
   // Ojo: cerrar sesion borra la sesion, asi que un ingreso con "Salir"
   // posterior ya no aparece. Las VISITAS a la pagina de reservar (sin
   // reservar) todavia no se registran. ----
+
+  // ---- Logic Lab Market (19/12/2026): cada comercio es un cliente (ver movimientos.market.ts). ----
+  // client = slug del comercio, "otros" = comercios de prueba, sin client = todos los reales.
+  private async detailMarket(dayLabel?: string, client?: string): Promise<MovimientosDetailItem[]> {
+    const tenants = await loadMarketTenants(this.databaseService);
+    const chosen = tenants.filter((tenant) => (client === GYM_OTHERS_KEY ? tenant.test : client ? tenant.slug === client : !tenant.test));
+    const lists = await Promise.all(chosen.map(async (tenant) => ({ tenant, events: await marketEvents(this.databaseService, tenant, dayLabel) })));
+    return lists
+      .flatMap(({ tenant, events }) => events.map((event) => ({ event, tenant })))
+      .sort((a, b) => b.event.t.localeCompare(a.event.t))
+      .map(({ event, tenant }) => ({
+        time: formatMontevideoTime(event.t),
+        label: event.label,
+        ...(event.kind ? { kind: event.kind } : {}),
+        // Con varios comercios a la vez se aclara de cual es.
+        detail: chosen.length > 1 ? `${event.detail} · ${tenant.label}` : event.detail
+      }));
+  }
+
+  private async countMarketByClient(dayLabel?: string): Promise<MovimientosClientSummary[]> {
+    const tenants = await loadMarketTenants(this.databaseService);
+    const clients = await Promise.all(
+      tenants
+        .filter((tenant) => !tenant.test)
+        .map(async (tenant) => {
+          const [events, numbers] = await Promise.all([marketEvents(this.databaseService, tenant, dayLabel), marketNumbers(this.databaseService, tenant, dayLabel)]);
+          return { key: tenant.slug, label: tenant.label, count: events.length, ...numbers };
+        })
+    );
+    let others = 0;
+    for (const tenant of tenants.filter((item) => item.test)) others += (await marketEvents(this.databaseService, tenant, dayLabel)).length;
+    return [...clients, { key: GYM_OTHERS_KEY, label: "Admin (nosotros)", count: others }];
+  }
+
+  // Tarjeta Market: suma de todos los comercios reales.
+  private async marketSummary(dayLabel?: string): Promise<Partial<MovimientosAppSummary>> {
+    const tenants = (await loadMarketTenants(this.databaseService)).filter((tenant) => !tenant.test);
+    const numbers = await Promise.all(tenants.map((tenant) => marketNumbers(this.databaseService, tenant, dayLabel)));
+    const stats = (numbers[0]?.stats ?? []).map((stat, index) => ({ ...stat, value: numbers.reduce((sum, item) => sum + item.stats[index].value, 0) }));
+    const accounts = numbers.flatMap((item) => item.accounts).sort((a, b) => b.balance - a.balance);
+    return { stats, accounts };
+  }
 
   // client = slug del local, "otros" = demo/pruebas, sin client = todos.
   private async detailReservas(dayLabel?: string, client?: string): Promise<MovimientosDetailItem[]> {
