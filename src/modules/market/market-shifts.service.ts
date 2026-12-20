@@ -4,7 +4,7 @@ import { DatabaseService } from "../../shared/database/database.service";
 import { CloseShiftDto, CreateCashPaymentDto, OpenShiftDto, SaveShiftsDto } from "./dto/shifts.dto";
 import { MarketEventsService } from "./market-events.service";
 import { tenantTable } from "./market-schema";
-import { buildDayRangeUtc, getTodayDateLabel } from "./market.dateUtils";
+import { buildDayRangeUtc, getBusinessDateLabel, getTodayDateLabel, lastDayCutUtc } from "./market.dateUtils";
 import type { MarketCashBox, MarketCashPayment, MarketShift, MarketShiftReport, MarketShiftSession, MarketUser } from "./market.types";
 
 type ShiftRow = RowDataPacket & { id: number; name: string; sort_order: number; active: number };
@@ -90,7 +90,45 @@ export class MarketShiftsService {
     return this.listShifts(user.tenantId);
   }
 
+  // Cierre automatico (20/12/2026): un turno abierto antes del ultimo corte de las 4:00 se cierra solo,
+  // con la hora del corte y SIN conteo (nadie conto la plata). Se hace al consultar, no con un reloj.
+  private async closeStaleSessions(tenantId: number): Promise<void> {
+    const table = tenantTable(tenantId, "shift_sessions");
+    const cut = lastDayCutUtc();
+    const stale = await this.databaseService.query<SessionRow[]>(`SELECT ${SESSION_COLUMNS} FROM ${table} WHERE closed_at IS NULL AND opened_at < ?`, [cut]);
+    for (const row of stale) {
+      const session = mapSession(row);
+      const expected = (await this.expectedCashCents(tenantId, session)) / 100;
+      const result = await this.databaseService.execute<ResultSetHeader>(
+        `UPDATE ${table} SET closed_at = ?, expected_cash = ?, note = ? WHERE id = ? AND closed_at IS NULL`,
+        [cut, expected, "Cierre automático de las 4:00", session.id]
+      );
+      if (result.affectedRows) {
+        await this.databaseService.execute(`INSERT INTO ${tenantTable(tenantId, "events")} (kind, summary, user_name) VALUES ('shift_close', ?, 'Sistema')`, [
+          `Cierre automático de ${session.shiftName}: esperado $${expected} (sin conteo)`
+        ]);
+      }
+    }
+  }
+
+  // Que dia se muestra como "hoy" (20/12/2026). Corta a las 4:00: despues de medianoche se sigue viendo
+  // el dia anterior, salvo que ya hayan cerrado la caja pasada la medianoche (ahi empieza el dia nuevo).
+  async currentDayLabel(tenantId: number): Promise<string> {
+    await this.closeStaleSessions(tenantId);
+    const calendar = getTodayDateLabel();
+    const business = getBusinessDateLabel();
+    if (calendar === business) return business;
+    const table = tenantTable(tenantId, "shift_sessions");
+    const open = await this.databaseService.query<RowDataPacket[]>(`SELECT 1 FROM ${table} WHERE closed_at IS NULL LIMIT 1`);
+    if (open.length) return business;
+    const [year, month, day] = calendar.split("-").map(Number);
+    const midnightUtc = new Date(Date.UTC(year, month - 1, day, 3, 0, 0)).toISOString().slice(0, 19).replace("T", " ");
+    const closedToday = await this.databaseService.query<RowDataPacket[]>(`SELECT 1 FROM ${table} WHERE closed_at >= ? LIMIT 1`, [midnightUtc]);
+    return closedToday.length ? calendar : business;
+  }
+
   async getCurrentSession(user: MarketUser): Promise<MarketShiftSession | null> {
+    await this.closeStaleSessions(user.tenantId);
     const rows = await this.databaseService.query<SessionRow[]>(
       `SELECT ${SESSION_COLUMNS} FROM ${tenantTable(user.tenantId, "shift_sessions")} WHERE user_id = ? AND closed_at IS NULL ORDER BY id DESC LIMIT 1`,
       [user.userId]
@@ -211,7 +249,7 @@ export class MarketShiftsService {
 
   // Cierre de caja (admin): turnos del dia con su resumen. Sin `date` es hoy (Montevideo).
   async listSessionsForDay(tenantId: number, dateLabel?: string) {
-    const date = dateLabel || getTodayDateLabel();
+    const date = dateLabel || (await this.currentDayLabel(tenantId));
     const { startIso, endIso } = buildDayRangeUtc(date);
     const rows = await this.databaseService.query<SessionRow[]>(
       `SELECT ${SESSION_COLUMNS} FROM ${tenantTable(tenantId, "shift_sessions")} WHERE opened_at >= ? AND opened_at < ? ORDER BY opened_at ASC`,
@@ -322,6 +360,7 @@ export class MarketShiftsService {
       const own = await this.getCurrentSession(user);
       if (own) sessionId = own.id;
       else {
+        await this.closeStaleSessions(user.tenantId);
         const open = await this.databaseService.query<(RowDataPacket & { id: number })[]>(
           `SELECT id FROM ${tenantTable(user.tenantId, "shift_sessions")} WHERE closed_at IS NULL ORDER BY id DESC LIMIT 1`
         );
@@ -338,7 +377,7 @@ export class MarketShiftsService {
 
   // Pagos del dia (Montevideo), los mas nuevos primero. Sin `date` es hoy.
   async listCashPayments(tenantId: number, dateLabel?: string): Promise<MarketCashPayment[]> {
-    const date = dateLabel || getTodayDateLabel();
+    const date = dateLabel || (await this.currentDayLabel(tenantId));
     const { startIso, endIso } = buildDayRangeUtc(date);
     const rows = await this.databaseService.query<CashPaymentRow[]>(
       `SELECT ${CASH_PAYMENT_COLUMNS} FROM ${tenantTable(tenantId, "cash_payments")} WHERE voided_at IS NULL AND created_at >= ? AND created_at < ? ORDER BY created_at DESC, id DESC`,

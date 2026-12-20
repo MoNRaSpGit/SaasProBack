@@ -8,7 +8,7 @@ import { UpdateMarketProductDto } from "./dto/update-market-product.dto";
 import { MarketEventsService } from "./market-events.service";
 import { MarketShiftsService } from "./market-shifts.service";
 import { tenantTable } from "./market-schema";
-import { buildDayRangeUtc, getTodayDateLabel } from "./market.dateUtils";
+import { buildDayRangeUtc, DAY_CUT_HOUR, getBusinessDateLabel } from "./market.dateUtils";
 import {
   MARKET_PROFIT_MARGIN_RATIO,
   MarketPaymentMethod,
@@ -223,7 +223,7 @@ export class MarketService {
   // Panel de control: ventas del dia, ganancia estimada y detalle de cada venta. Sin `date` es hoy (Montevideo).
   // canSeeProfit=false (operario): la ganancia NO se calcula ni se manda (queda null).
   async getSalesSummary(tenantId: number, dateLabel?: string, canSeeProfit = false): Promise<MarketSalesSummary> {
-    const date = dateLabel || getTodayDateLabel();
+    const date = dateLabel || (await this.shiftsService.currentDayLabel(tenantId));
     const { startIso, endIso } = buildDayRangeUtc(date);
 
     const saleRows = await this.databaseService.query<
@@ -304,7 +304,7 @@ export class MarketService {
 
   // Pestana Mes: total vendido por dia de un mes (YYYY-MM, hora Montevideo). La app arma las semanas.
   async getMonth(tenantId: number, monthLabel?: string) {
-    const month = monthLabel || getTodayDateLabel().slice(0, 7);
+    const month = monthLabel || getBusinessDateLabel().slice(0, 7);
     const match = month.match(/^(\d{4})-(\d{2})$/);
     if (!match) throw new BadRequestException("El mes debe tener formato YYYY-MM.");
     const year = Number(match[1]);
@@ -318,7 +318,7 @@ export class MarketService {
     const { startIso: endIso } = buildDayRangeUtc(`${nextYear}-${pad(nextMonth)}-01`);
 
     const rows = await this.databaseService.query<Array<RowDataPacket & { day: string; sales_count: number; total: string | number }>>(
-      `SELECT DATE_FORMAT(DATE_SUB(created_at, INTERVAL 3 HOUR), '%Y-%m-%d') AS day, COUNT(*) AS sales_count, COALESCE(SUM(total_amount), 0) AS total
+      `SELECT DATE_FORMAT(DATE_SUB(created_at, INTERVAL ${3 + DAY_CUT_HOUR} HOUR), '%Y-%m-%d') AS day, COUNT(*) AS sales_count, COALESCE(SUM(total_amount), 0) AS total
        FROM ${tenantTable(tenantId, "sales")}
        WHERE status = 'confirmed' AND created_at >= ? AND created_at < ?
        GROUP BY day ORDER BY day ASC`,
