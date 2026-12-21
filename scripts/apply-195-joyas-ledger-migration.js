@@ -1,0 +1,30 @@
+// Aplica la migracion 195 (Mis gastos de Joyas). Idempotente .
+//   node scripts/apply-195-joyas-ledger-migration.js
+const fs = require("fs");
+const path = require("path");
+const mysql = require("mysql2/promise");
+
+function loadEnvFile() {
+  for (const line of fs.readFileSync(".env", "utf8").split(/\r?\n/)) {
+    if (!line || line.trim().startsWith("#")) continue;
+    const idx = line.indexOf("=");
+    if (idx === -1) continue;
+    const key = line.slice(0, idx).trim();
+    if (key && !(key in process.env)) process.env[key] = line.slice(idx + 1).trim();
+  }
+}
+
+async function main() {
+  loadEnvFile();
+  const sql = fs.readFileSync(path.join(__dirname, "..", "db", "migrations", "195_saas_joyas_ledger.sql"), "utf8");
+  const connection = await mysql.createConnection({ uri: process.env.DATABASE_URL, multipleStatements: true });
+  await connection.query(sql.replace(/^--.*$/gm, ""));
+  const [rows] = await connection.query("SELECT table_name AS t FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE 'saas_joyas_%' ORDER BY 1");
+  await connection.end();
+  console.log("migration-195-ok", rows.map((r) => r.t).join(", "));
+}
+
+main().catch((error) => {
+  console.error(error.message);
+  process.exit(1);
+});

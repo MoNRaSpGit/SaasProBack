@@ -9,6 +9,7 @@
 const fs = require("fs");
 const mysql = require("mysql2/promise");
 const bcrypt = require("bcryptjs");
+const { seedLedgerDemo } = require("./lib/joyas-ledger-demo");
 
 function loadEnvFile() {
   for (const line of fs.readFileSync(".env", "utf8").split(/\r?\n/)) {
@@ -68,7 +69,7 @@ const PRODUCTS = [
 ];
 const CUSTOMERS = ["Andrea", "Gabriela", "Natalia", "Romina", "Carolina", "Daniel", "Federico", "Marcela", "Silvana", "Paola", "Leticia", "Hugo"];
 
-const TABLES = ["saas_joyas_events", "saas_joyas_deliveries", "saas_joyas_sale_items", "saas_joyas_sales", "saas_joyas_expenses", "saas_joyas_products", "saas_joyas_sessions", "saas_joyas_users"];
+const TABLES = ["saas_joyas_ledger", "saas_joyas_events", "saas_joyas_deliveries", "saas_joyas_sale_items", "saas_joyas_sales", "saas_joyas_expenses", "saas_joyas_products", "saas_joyas_sessions", "saas_joyas_users"];
 
 async function main() {
   loadEnvFile();
@@ -207,6 +208,8 @@ async function main() {
       }
     }
 
+    const ledgerCount = await seedLedgerDemo(conn, rand, nowUtc);
+
     // Gastos del mes pasado y de este mes (solo hasta hoy).
     const month = todayLocal.slice(0, 7);
     const prev = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)) - 2, 1)).toISOString().slice(0, 7);
@@ -224,7 +227,7 @@ async function main() {
         await conn.query("INSERT INTO saas_joyas_expenses (description, category, amount, spent_on, created_by) VALUES (?, ?, ?, ?, 'Dueña')", [description, category, amount, date]);
       }
     }
-    console.log(`Listo: duena "${ownerUser}", ${SELLERS.length} vendedores, ${PRODUCTS.length} productos, ${saleCount} ventas de ejemplo.`);
+    console.log(`Listo: duena "${ownerUser}", ${SELLERS.length} vendedores, ${PRODUCTS.length} productos, ${saleCount} ventas de ejemplo y ${ledgerCount} movimientos de Mis gastos.`);
   } finally {
     await conn.end();
   }

@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, Headers, HttpCode, HttpStatus, Param, ParseIntPipe, Patch, Post, Put, Query } from "@nestjs/common";
-import { CreateDeliveryDto, CreateExpenseDto, CreateProductDto, CreateSaleDto, CreateSellerDto, LoginJoyasDto, UpdateProductDto, UpdateSellerDto, UpdateSettingsDto } from "./dto/joyas.dto";
+import { CreateDeliveryDto, CreateLedgerDto, CreateExpenseDto, CreateProductDto, CreateSaleDto, CreateSellerDto, LoginJoyasDto, UpdateProductDto, UpdateSellerDto, UpdateSettingsDto } from "./dto/joyas.dto";
 import { JoyasAuthService } from "./joyas-auth.service";
+import { JoyasLedgerService } from "./joyas-ledger.service";
 import { JoyasReportsService } from "./joyas-reports.service";
 import { JoyasService } from "./joyas.service";
 import type { JoyasPeriod } from "./joyas.dateUtils";
@@ -14,7 +15,8 @@ export class JoyasController {
   constructor(
     private readonly auth: JoyasAuthService,
     private readonly service: JoyasService,
-    private readonly reports: JoyasReportsService
+    private readonly reports: JoyasReportsService,
+    private readonly ledger: JoyasLedgerService
   ) {}
 
   @HttpCode(HttpStatus.OK)
@@ -128,6 +130,31 @@ export class JoyasController {
   async cancelDelivery(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number) {
     await this.auth.require(authorization, { admin: true });
     await this.service.cancelDelivery(id);
+    return { ok: true };
+  }
+
+  // ---- Mis gastos: contabilidad personal de la duena (solo ella) ----
+
+  @Get("ledger")
+  async ledgerMonth(@Headers("authorization") authorization: string | undefined, @Query("month") month?: string) {
+    await this.auth.require(authorization, { admin: true });
+    return this.ledger.month(month);
+  }
+
+  @Post("ledger")
+  async createLedger(@Headers("authorization") authorization: string | undefined, @Body() dto: CreateLedgerDto) {
+    const user = await this.auth.require(authorization, { admin: true });
+    await this.ledger.create(dto);
+    // Registro interno (Movimientos): solo que anoto algo y de que tipo, sin montos.
+    await this.auth.logEvent(dto.kind === "in" ? "ledger_in" : "ledger_out", dto.category, user.name);
+    return { ok: true };
+  }
+
+  @Delete("ledger/:id")
+  async deleteLedger(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number) {
+    const user = await this.auth.require(authorization, { admin: true });
+    await this.ledger.remove(id);
+    await this.auth.logEvent("ledger_deleted", "", user.name);
     return { ok: true };
   }
 

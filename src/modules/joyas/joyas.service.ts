@@ -232,17 +232,19 @@ export class JoyasService {
        WHERE u.role = 'vendedor' GROUP BY u.id ORDER BY u.active DESC, total DESC, u.name ASC`,
       [startUtc(range.from), startUtc(range.to)]
     );
-    const allTime = await this.databaseService.query<(RowDataPacket & { seller_id: number; sold: string })[]>(
-      `SELECT seller_id, COALESCE(SUM(total), 0) AS sold FROM saas_joyas_sales WHERE status = 'confirmed' GROUP BY seller_id`
+    const allTime = await this.databaseService.query<(RowDataPacket & { seller_id: number; sold: string; comm: string })[]>(
+      `SELECT seller_id, COALESCE(SUM(total), 0) AS sold, COALESCE(SUM(commission_amount), 0) AS comm FROM saas_joyas_sales WHERE status = 'confirmed' GROUP BY seller_id`
     );
     const given = await this.databaseService.query<(RowDataPacket & { seller_id: number; given: string })[]>(
       `SELECT seller_id, COALESCE(SUM(amount), 0) AS given FROM saas_joyas_deliveries WHERE cancelled_at IS NULL GROUP BY seller_id`
     );
     const soldBy = new Map(allTime.map((row) => [row.seller_id, Number(row.sold)]));
+    const commBy = new Map(allTime.map((row) => [row.seller_id, Number(row.comm)]));
     const givenBy = new Map(given.map((row) => [row.seller_id, Number(row.given)]));
     return rows.map((row) => ({
       delivered: givenBy.get(row.id) ?? 0,
       soldAll: soldBy.get(row.id) ?? 0,
+      commissionAll: commBy.get(row.id) ?? 0,
       id: row.id,
       name: row.name,
       username: row.username,

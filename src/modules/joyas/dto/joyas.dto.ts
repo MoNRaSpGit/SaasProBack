@@ -255,3 +255,45 @@ export class CreateDeliveryDto {
   @MaxLength(120)
   note?: string;
 }
+
+export class CreateLedgerDto {
+  @IsString()
+  @MinLength(8)
+  @MaxLength(64)
+  requestId!: string;
+
+  @IsIn(["in", "out"])
+  kind!: "in" | "out";
+
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(1000000000)
+  amount!: number;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(40)
+  category!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  detail?: string;
+
+  // De que casa se compro (solo en las salidas).
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  supplier?: string;
+
+  // Nombre de la feria o evento (agrupa lo que entro y lo que se gasto en esa feria).
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  event?: string;
+
+  // YYYY-MM-DD (hoy si no viene).
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  date?: string;
+}

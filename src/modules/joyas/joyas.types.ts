@@ -37,6 +37,7 @@ export type JoyasSellerStats = {
   // De todo el tiempo (no del periodo): lo que se le entrego, lo que vendio y lo que tiene en mano.
   delivered: number;
   soldAll: number;
+  commissionAll: number;
 };
 
 export type JoyasDelivery = { id: number; sellerId: number; amount: number; note: string | null; createdAt: string };

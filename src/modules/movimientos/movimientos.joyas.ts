@@ -63,6 +63,9 @@ export async function joyasEvents(db: DatabaseService, dayLabel?: string): Promi
   for (const seller of sellers) rows.push({ t: seller.t, label: "Agregó un vendedor", detail: `${seller.name} · comisión ${Number(seller.commission_pct)}%` });
   for (const event of events) {
     if (event.kind === "login") rows.push({ t: event.t, label: "Ingresó", detail: event.user_name });
+    else if (event.kind === "ledger_in") rows.push({ t: event.t, label: "Mis gastos: anotó una entrada", detail: event.summary });
+    else if (event.kind === "ledger_out") rows.push({ t: event.t, label: "Mis gastos: anotó una salida", detail: event.summary });
+    else if (event.kind === "ledger_deleted") rows.push({ t: event.t, label: "Mis gastos: borró un movimiento", detail: "", kind: "accion" });
     else if (event.kind === "seller_updated") rows.push({ t: event.t, label: "Editó un vendedor", detail: event.summary, kind: "accion" });
   }
   return rows;
