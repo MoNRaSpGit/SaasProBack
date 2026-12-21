@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, Headers, HttpCode, HttpStatus, Param, ParseIntPipe, Patch, Post, Put, Query } from "@nestjs/common";
-import { CreateExpenseDto, CreateProductDto, CreateSaleDto, CreateSellerDto, LoginJoyasDto, UpdateProductDto, UpdateSellerDto, UpdateSettingsDto } from "./dto/joyas.dto";
+import { CreateDeliveryDto, CreateExpenseDto, CreateProductDto, CreateSaleDto, CreateSellerDto, LoginJoyasDto, UpdateProductDto, UpdateSellerDto, UpdateSettingsDto } from "./dto/joyas.dto";
 import { JoyasAuthService } from "./joyas-auth.service";
 import { JoyasReportsService } from "./joyas-reports.service";
 import { JoyasService } from "./joyas.service";
@@ -104,6 +104,29 @@ export class JoyasController {
   async updateSeller(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number, @Body() dto: UpdateSellerDto) {
     await this.auth.require(authorization, { admin: true });
     await this.service.updateSeller(id, dto);
+    return { ok: true };
+  }
+
+  // ---- Joyas entregadas (solo la duena) ----
+
+  @Get("deliveries")
+  async deliveries(@Headers("authorization") authorization: string | undefined, @Query("sellerId") sellerId?: string) {
+    await this.auth.require(authorization, { admin: true });
+    const id = Number(sellerId);
+    return { items: await this.service.listDeliveries(Number.isInteger(id) && id > 0 ? id : undefined) };
+  }
+
+  @Post("deliveries")
+  async createDelivery(@Headers("authorization") authorization: string | undefined, @Body() dto: CreateDeliveryDto) {
+    const user = await this.auth.require(authorization, { admin: true });
+    await this.service.createDelivery(user, dto);
+    return { ok: true };
+  }
+
+  @Delete("deliveries/:id")
+  async cancelDelivery(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number) {
+    await this.auth.require(authorization, { admin: true });
+    await this.service.cancelDelivery(id);
     return { ok: true };
   }
 

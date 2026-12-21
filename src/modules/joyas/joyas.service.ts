@@ -1,10 +1,11 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { hash } from "bcryptjs";
+import { randomBytes } from "node:crypto";
 import { ResultSetHeader, RowDataPacket } from "mysql2";
 import { DatabaseService } from "../../shared/database/database.service";
-import { CreateExpenseDto, CreateProductDto, CreateSaleDto, CreateSellerDto, UpdateProductDto, UpdateSellerDto, UpdateSettingsDto } from "./dto/joyas.dto";
+import { CreateDeliveryDto, CreateExpenseDto, CreateProductDto, CreateSaleDto, CreateSellerDto, UpdateProductDto, UpdateSellerDto, UpdateSettingsDto } from "./dto/joyas.dto";
 import { addDays, isValidLabel, JoyasPeriod, periodRange, startUtc, todayLabel } from "./joyas.dateUtils";
-import type { JoyasPaymentMethod, JoyasProduct, JoyasSale, JoyasSaleItem, JoyasSellerStats, JoyasSettings, JoyasUser } from "./joyas.types";
+import type { JoyasDelivery, JoyasPaymentMethod, JoyasProduct, JoyasSale, JoyasSaleItem, JoyasSellerStats, JoyasSettings, JoyasUser } from "./joyas.types";
 
 const money = (value: number) => Math.round(value * 100) / 100;
 
@@ -231,7 +232,17 @@ export class JoyasService {
        WHERE u.role = 'vendedor' GROUP BY u.id ORDER BY u.active DESC, total DESC, u.name ASC`,
       [startUtc(range.from), startUtc(range.to)]
     );
+    const allTime = await this.databaseService.query<(RowDataPacket & { seller_id: number; sold: string })[]>(
+      `SELECT seller_id, COALESCE(SUM(total), 0) AS sold FROM saas_joyas_sales WHERE status = 'confirmed' GROUP BY seller_id`
+    );
+    const given = await this.databaseService.query<(RowDataPacket & { seller_id: number; given: string })[]>(
+      `SELECT seller_id, COALESCE(SUM(amount), 0) AS given FROM saas_joyas_deliveries WHERE cancelled_at IS NULL GROUP BY seller_id`
+    );
+    const soldBy = new Map(allTime.map((row) => [row.seller_id, Number(row.sold)]));
+    const givenBy = new Map(given.map((row) => [row.seller_id, Number(row.given)]));
     return rows.map((row) => ({
+      delivered: givenBy.get(row.id) ?? 0,
+      soldAll: soldBy.get(row.id) ?? 0,
       id: row.id,
       name: row.name,
       username: row.username,
@@ -245,11 +256,14 @@ export class JoyasService {
   }
 
   async createSeller(dto: CreateSellerDto): Promise<void> {
-    const exists = await this.databaseService.query<RowDataPacket[]>(`SELECT 1 FROM saas_joyas_users WHERE username = ? LIMIT 1`, [dto.username]);
+    // Sin usuario/clave: se genera uno que nadie conoce (el vendedor no entra a la app).
+    const username = dto.username ?? `v-${randomBytes(6).toString("hex")}`;
+    const password = dto.password ?? randomBytes(24).toString("hex");
+    const exists = await this.databaseService.query<RowDataPacket[]>(`SELECT 1 FROM saas_joyas_users WHERE username = ? LIMIT 1`, [username]);
     if (exists.length) throw new ConflictException("Ya hay alguien con ese usuario. Probá con otro.");
     await this.databaseService.execute(`INSERT INTO saas_joyas_users (username, password_hash, name, role, commission_pct, goal_amount) VALUES (?, ?, ?, 'vendedor', ?, ?)`, [
-      dto.username,
-      await hash(dto.password.trim().toLowerCase(), 10),
+      username,
+      await hash(password.trim().toLowerCase(), 10),
       dto.name.trim(),
       dto.commissionPct,
       dto.goalAmount ? dto.goalAmount : null
@@ -274,6 +288,28 @@ export class JoyasService {
     // Clave nueva o baja: las sesiones abiertas de ese vendedor dejan de servir.
     if (dto.password) await this.databaseService.execute(`UPDATE saas_joyas_users SET password_hash = ? WHERE id = ?`, [await hash(dto.password.trim().toLowerCase(), 10), id]);
     if (dto.password || dto.active === false) await this.databaseService.execute(`DELETE FROM saas_joyas_sessions WHERE user_id = ?`, [id]);
+  }
+
+  // ---- Joyas entregadas a cada vendedor (solo la duena) ----
+
+  async listDeliveries(sellerId?: number): Promise<JoyasDelivery[]> {
+    const rows = await this.databaseService.query<(RowDataPacket & { id: number; seller_id: number; amount: string; note: string | null; created_at: string })[]>(
+      `SELECT id, seller_id, amount, note, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS created_at FROM saas_joyas_deliveries
+       WHERE cancelled_at IS NULL ${sellerId ? "AND seller_id = ?" : ""} ORDER BY created_at DESC, id DESC LIMIT 300`,
+      sellerId ? [sellerId] : []
+    );
+    return rows.map((row) => ({ id: row.id, sellerId: row.seller_id, amount: Number(row.amount), note: row.note, createdAt: `${row.created_at}Z` }));
+  }
+
+  async createDelivery(user: JoyasUser, dto: CreateDeliveryDto): Promise<void> {
+    const sellers = await this.databaseService.query<RowDataPacket[]>(`SELECT 1 FROM saas_joyas_users WHERE id = ? AND role = 'vendedor' AND active = 1 LIMIT 1`, [dto.sellerId]);
+    if (!sellers.length) throw new NotFoundException("Vendedor no encontrado.");
+    await this.databaseService.execute(`INSERT INTO saas_joyas_deliveries (seller_id, amount, note, created_by) VALUES (?, ?, ?, ?)`, [dto.sellerId, dto.amount, dto.note?.trim() || null, user.name]);
+  }
+
+  async cancelDelivery(id: number): Promise<void> {
+    const result = await this.databaseService.execute<ResultSetHeader>(`UPDATE saas_joyas_deliveries SET cancelled_at = NOW() WHERE id = ? AND cancelled_at IS NULL`, [id]);
+    if (!result.affectedRows) throw new NotFoundException("Entrega no encontrada.");
   }
 
   // ---- Gastos ----

@@ -25,6 +25,7 @@ async function main() {
     const report = {
       ventas: await count("SELECT COUNT(*) n FROM saas_joyas_sales"),
       "renglones de venta": await count("SELECT COUNT(*) n FROM saas_joyas_sale_items"),
+      entregas: await count("SELECT COUNT(*) n FROM saas_joyas_deliveries"),
       gastos: await count("SELECT COUNT(*) n FROM saas_joyas_expenses"),
       productos: await count("SELECT COUNT(*) n FROM saas_joyas_products"),
       vendedores: await count("SELECT COUNT(*) n FROM saas_joyas_users WHERE role = 'vendedor'")
@@ -32,7 +33,7 @@ async function main() {
     console.log("Se borraria:", report, "(la duena y los ajustes se conservan)");
     if (!process.argv.includes("--si")) return console.log("No se borro nada. Agregar --si para ejecutar.");
     await conn.query("SET FOREIGN_KEY_CHECKS = 0");
-    for (const table of ["saas_joyas_sale_items", "saas_joyas_sales", "saas_joyas_expenses", "saas_joyas_products"]) await conn.query(`DELETE FROM ${table}`);
+    for (const table of ["saas_joyas_deliveries", "saas_joyas_sale_items", "saas_joyas_sales", "saas_joyas_expenses", "saas_joyas_products"]) await conn.query(`DELETE FROM ${table}`);
     await conn.query("DELETE FROM saas_joyas_sessions WHERE user_id IN (SELECT id FROM saas_joyas_users WHERE role = 'vendedor')");
     await conn.query("DELETE FROM saas_joyas_users WHERE role = 'vendedor'");
     await conn.query("SET FOREIGN_KEY_CHECKS = 1");

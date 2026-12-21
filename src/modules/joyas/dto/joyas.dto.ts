@@ -137,13 +137,17 @@ export class CreateSellerDto {
   @MaxLength(80)
   name!: string;
 
+  // Version simple: los vendedores no entran a la app, asi que usuario y clave son opcionales
+  // (si no vienen se les pone uno que nadie conoce).
+  @IsOptional()
   @Matches(/^[a-z0-9._-]{3,30}$/, { message: "El usuario va en minúsculas, sin espacios (3 a 30 caracteres)." })
-  username!: string;
+  username?: string;
 
+  @IsOptional()
   @IsString()
   @MinLength(4)
   @MaxLength(60)
-  password!: string;
+  password?: string;
 
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
@@ -234,4 +238,20 @@ export class UpdateSettingsDto {
   @Min(0)
   @Max(99)
   defaultMarginPct?: number;
+}
+
+export class CreateDeliveryDto {
+  @IsInt()
+  @Min(1)
+  sellerId!: number;
+
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(1000000000)
+  amount!: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  note?: string;
 }

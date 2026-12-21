@@ -68,7 +68,7 @@ const PRODUCTS = [
 ];
 const CUSTOMERS = ["Andrea", "Gabriela", "Natalia", "Romina", "Carolina", "Daniel", "Federico", "Marcela", "Silvana", "Paola", "Leticia", "Hugo"];
 
-const TABLES = ["saas_joyas_sale_items", "saas_joyas_sales", "saas_joyas_expenses", "saas_joyas_products", "saas_joyas_sessions", "saas_joyas_users"];
+const TABLES = ["saas_joyas_deliveries", "saas_joyas_sale_items", "saas_joyas_sales", "saas_joyas_expenses", "saas_joyas_products", "saas_joyas_sessions", "saas_joyas_users"];
 
 async function main() {
   loadEnvFile();
@@ -186,6 +186,24 @@ async function main() {
             line.lineTotal
           ]);
         }
+      }
+    }
+
+    // Joyas entregadas: lo vendido hasta hoy mas lo que cada una todavia tiene en mano, en 3 entregas.
+    for (let i = 0; i < sellerIds.length; i += 1) {
+      const [[row]] = await conn.query("SELECT COALESCE(SUM(total), 0) AS sold FROM saas_joyas_sales WHERE seller_id = ?", [sellerIds[i]]);
+      const total = Math.ceil((Number(row.sold) + 15000 + Math.floor(rand() * 8) * 5000) / 1000) * 1000;
+      const parts = [0.4, 0.35, 0.25];
+      const daysAgo = [68, 38, 9];
+      for (let p = 0; p < parts.length; p += 1) {
+        const at = new Date(nowUtc - daysAgo[p] * 86400000 - Math.floor(rand() * 6) * 3600000);
+        await conn.query("INSERT INTO saas_joyas_deliveries (seller_id, amount, note, created_by, created_at) VALUES (?, ?, ?, ?, ?)", [
+          sellerIds[i],
+          Math.round(total * parts[p]),
+          p === 0 ? "Primer surtido" : null,
+          "Dueña",
+          fmt(at)
+        ]);
       }
     }
 
