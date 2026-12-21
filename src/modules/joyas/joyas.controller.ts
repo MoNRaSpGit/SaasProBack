@@ -102,8 +102,9 @@ export class JoyasController {
 
   @Patch("sellers/:id")
   async updateSeller(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number, @Body() dto: UpdateSellerDto) {
-    await this.auth.require(authorization, { admin: true });
+    const user = await this.auth.require(authorization, { admin: true });
     await this.service.updateSeller(id, dto);
+    await this.auth.logEvent("seller_updated", [dto.name, dto.commissionPct !== undefined ? `comisión ${dto.commissionPct}%` : "", dto.active === false ? "dado de baja" : ""].filter(Boolean).join(" · ") || `vendedor ${id}`, user.name);
     return { ok: true };
   }
 

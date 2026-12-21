@@ -68,7 +68,7 @@ const PRODUCTS = [
 ];
 const CUSTOMERS = ["Andrea", "Gabriela", "Natalia", "Romina", "Carolina", "Daniel", "Federico", "Marcela", "Silvana", "Paola", "Leticia", "Hugo"];
 
-const TABLES = ["saas_joyas_deliveries", "saas_joyas_sale_items", "saas_joyas_sales", "saas_joyas_expenses", "saas_joyas_products", "saas_joyas_sessions", "saas_joyas_users"];
+const TABLES = ["saas_joyas_events", "saas_joyas_deliveries", "saas_joyas_sale_items", "saas_joyas_sales", "saas_joyas_expenses", "saas_joyas_products", "saas_joyas_sessions", "saas_joyas_users"];
 
 async function main() {
   loadEnvFile();
@@ -201,7 +201,7 @@ async function main() {
           sellerIds[i],
           Math.round(total * parts[p]),
           p === 0 ? "Primer surtido" : null,
-          "Dueña",
+          "demo",
           fmt(at)
         ]);
       }

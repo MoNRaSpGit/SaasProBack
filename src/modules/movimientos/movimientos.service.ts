@@ -1,3 +1,4 @@
+import { joyasEvents, joyasLastActivity, joyasNumbers } from "./movimientos.joyas";
 import { loadMarketTenants, marketEvents, marketLastActivity, marketNumbers } from "./movimientos.market";
 import { Injectable, Logger } from "@nestjs/common";
 import { RowDataPacket } from "mysql2";
@@ -356,7 +357,8 @@ export class MovimientosService {
       { key: "camiones", label: "Camiones" },
       { key: "oriol", label: "Oriol · cuenta corriente" },
       { key: "reservas", label: "Reservas" },
-      { key: "market", label: "Market" }
+      { key: "market", label: "Market" },
+      { key: "joyas", label: "Joyas" }
     ];
     return Promise.all(apps.map((app) => this.summarizeApp(app.key, app.label, dayLabel)));
   }
@@ -391,6 +393,7 @@ export class MovimientosService {
     if (key === "menu") return this.menuNumbers(dayLabel);
     if (key === "cruji") return this.crujiNumbers(dayLabel);
     if (key === "market") return this.marketSummary(dayLabel);
+    if (key === "joyas") return { stats: await joyasNumbers(this.databaseService, dayLabel) };
     if (key !== "qq" && key !== "ropa") return {};
     const [visitStats, referrals] = await Promise.all([
       this.countVisits(key === "qq" ? "saas_qq_audit_log" : "saas_ropa_audit_log", dayLabel),
@@ -433,6 +436,7 @@ export class MovimientosService {
       return last ? new Date(last).toISOString() : null;
     }
     if (key === "market") return marketLastActivity(this.databaseService);
+    if (key === "joyas") return joyasLastActivity(this.databaseService);
     // Tablas y columnas fijas de este archivo (nunca del pedido).
     // El tercer dato filtra lo que no cuenta (mismo criterio que el detalle).
     const sources: Record<string, Array<[string, string, string?]>> = {
@@ -694,6 +698,8 @@ export class MovimientosService {
         return this.detailReservas(dayLabel, client);
       case "market":
         return this.detailMarket(dayLabel, client);
+      case "joyas":
+        return this.detailJoyas(dayLabel);
       case "eme":
         return this.detailEme(dayLabel);
       case "cruji":
@@ -769,6 +775,14 @@ export class MovimientosService {
         // Con varios comercios a la vez se aclara de cual es.
         detail: chosen.length > 1 ? `${event.detail} · ${tenant.label}` : event.detail
       }));
+  }
+
+  // ---- Logic Lab Joyas (21/12/2026): ingresos y lo que hizo la duena (ver movimientos.joyas.ts). ----
+  private async detailJoyas(dayLabel?: string): Promise<MovimientosDetailItem[]> {
+    const events = await joyasEvents(this.databaseService, dayLabel);
+    return events
+      .sort((a, b) => b.t.localeCompare(a.t))
+      .map((event) => ({ time: formatMontevideoTime(event.t), label: event.label, ...(event.kind ? { kind: event.kind } : {}), detail: event.detail }));
   }
 
   private async countMarketByClient(dayLabel?: string): Promise<MovimientosClientSummary[]> {

@@ -28,7 +28,17 @@ export class JoyasAuthService {
     const token = randomBytes(32).toString("hex");
     const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000);
     await this.databaseService.execute(`INSERT INTO saas_joyas_sessions (user_id, token, expires_at) VALUES (?, ?, ?)`, [row.id, token, expiresAt]);
+    // Registro interno (Movimientos): quien entro y cuando. Si falla, el ingreso igual sigue.
+    await this.logEvent("login", "", row.name);
     return { user: mapUser(row), token };
+  }
+
+  async logEvent(kind: string, summary: string, userName: string): Promise<void> {
+    try {
+      await this.databaseService.execute(`INSERT INTO saas_joyas_events (kind, summary, user_name) VALUES (?, ?, ?)`, [kind, summary.slice(0, 160), userName.slice(0, 80)]);
+    } catch {
+      // el registro nunca debe romper la app
+    }
   }
 
   async logout(authorization: string | undefined): Promise<void> {
