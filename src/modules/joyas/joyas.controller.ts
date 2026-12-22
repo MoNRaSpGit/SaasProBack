@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, Headers, HttpCode, HttpStatus, Param, ParseIntPipe, Patch, Post, Put, Query } from "@nestjs/common";
-import { CreateDeliveryDto, CreateLedgerDto, CreateExpenseDto, CreateProductDto, CreateSaleDto, CreateSellerDto, LoginJoyasDto, UpdateProductDto, UpdateSellerDto, UpdateSettingsDto } from "./dto/joyas.dto";
+import { ActivityJoyasDto, CreateDeliveryDto, CreateLedgerDto, CreateExpenseDto, CreateProductDto, CreateSaleDto, CreateSellerDto, LoginJoyasDto, UpdateProductDto, UpdateSellerDto, UpdateSettingsDto } from "./dto/joyas.dto";
 import { JoyasAuthService } from "./joyas-auth.service";
 import { JoyasLedgerService } from "./joyas-ledger.service";
 import { JoyasReportsService } from "./joyas-reports.service";
@@ -29,6 +29,15 @@ export class JoyasController {
   @Post("auth/logout")
   async logout(@Headers("authorization") authorization: string | undefined) {
     await this.auth.logout(authorization);
+    return { ok: true };
+  }
+
+  // Registro interno de Movimientos (22/12/2026): que pestana abrio. Pantallas desconocidas se ignoran.
+  @HttpCode(HttpStatus.OK)
+  @Post("activity")
+  async activity(@Headers("authorization") authorization: string | undefined, @Body() dto: ActivityJoyasDto) {
+    const user = await this.auth.require(authorization);
+    await this.auth.logActivity(user.name, dto.screen);
     return { ok: true };
   }
 

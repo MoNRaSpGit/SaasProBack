@@ -3,11 +3,18 @@ import { compare } from "bcryptjs";
 import { randomBytes } from "node:crypto";
 import { RowDataPacket } from "mysql2";
 import { DatabaseService } from "../../shared/database/database.service";
+import { lastSessionCut, nextSessionCut, toSqlUtc } from "./joyas.dateUtils";
 import type { JoyasRole, JoyasUser } from "./joyas.types";
 
 type UserRow = RowDataPacket & { id: number; username: string; password_hash: string; name: string; role: JoyasRole; active: number };
 
-const SESSION_TTL_DAYS = 30;
+// Pantallas que se registran en Movimientos (22/12/2026): solo para ver si la duena entra y que abre.
+export const ACTIVITY_SCREENS: Record<string, string> = {
+  "joyas-inicio": "Joyas · Inicio",
+  "joyas-vendedores": "Joyas · Vendedores",
+  "gastos-resumen": "Mis gastos · Resumen",
+  "gastos-registro": "Mis gastos · Registro"
+};
 
 // Sesiones por token opaco (mismo esquema que Market/gym). No hay registro publico: la duena crea
 // a los vendedores desde la app; su propio usuario lo crea un script.
@@ -26,7 +33,8 @@ export class JoyasAuthService {
     if (!row || !matches || !row.active) throw new UnauthorizedException("Usuario o contraseña incorrectos");
 
     const token = randomBytes(32).toString("hex");
-    const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000);
+    // La sesion vence a las 3:00 de Montevideo (siempre, aunque no haya cerrado a mano).
+    const expiresAt = nextSessionCut();
     await this.databaseService.execute(`INSERT INTO saas_joyas_sessions (user_id, token, expires_at) VALUES (?, ?, ?)`, [row.id, token, expiresAt]);
     // Registro interno (Movimientos): quien entro y cuando. Si falla, el ingreso igual sigue.
     await this.logEvent("login", "", row.name);
@@ -41,6 +49,11 @@ export class JoyasAuthService {
     }
   }
 
+  async logActivity(userName: string, screen: string): Promise<void> {
+    const label = ACTIVITY_SCREENS[screen];
+    if (label) await this.logEvent("tab", label, userName);
+  }
+
   async logout(authorization: string | undefined): Promise<void> {
     const token = bearer(authorization);
     if (token) await this.databaseService.execute(`DELETE FROM saas_joyas_sessions WHERE token = ?`, [token]);
@@ -50,13 +63,14 @@ export class JoyasAuthService {
   async require(authorization: string | undefined, options: { admin?: boolean } = {}): Promise<JoyasUser> {
     const token = bearer(authorization);
     if (!token) throw new UnauthorizedException("Sesión inválida o vencida. Volvé a entrar.");
-    const rows = await this.databaseService.query<(UserRow & { expires_at: string | Date })[]>(
-      `SELECT u.id, u.username, u.password_hash, u.name, u.role, u.active, s.expires_at
+    // "stale": sesion iniciada antes del ultimo corte de las 3:00 (tambien alcanza a las que ya estaban abiertas).
+    const rows = await this.databaseService.query<(UserRow & { expires_at: string | Date; stale: number })[]>(
+      `SELECT u.id, u.username, u.password_hash, u.name, u.role, u.active, s.expires_at, (s.created_at < ?) AS stale
        FROM saas_joyas_sessions s JOIN saas_joyas_users u ON u.id = s.user_id WHERE s.token = ? LIMIT 1`,
-      [token]
+      [toSqlUtc(lastSessionCut()), token]
     );
     const row = rows[0];
-    if (!row || !row.active || new Date(row.expires_at).getTime() < Date.now()) {
+    if (!row || !row.active || Number(row.stale) === 1 || new Date(row.expires_at).getTime() < Date.now()) {
       if (row) await this.databaseService.execute(`DELETE FROM saas_joyas_sessions WHERE token = ?`, [token]);
       throw new UnauthorizedException("Sesión inválida o vencida. Volvé a entrar.");
     }

@@ -13,6 +13,12 @@ export class LoginJoyasDto {
   password!: string;
 }
 
+export class ActivityJoyasDto {
+  @IsString()
+  @MaxLength(40)
+  screen!: string;
+}
+
 export class SaleItemDto {
   @IsOptional()
   @IsInt()

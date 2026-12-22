@@ -3,6 +3,16 @@
 const UY_OFFSET_HOURS = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+// Las sesiones se cierran todos los dias a las 3:00 de Montevideo (06:00 UTC), mientras duerme (22/12/2026):
+// al otro dia hay que ingresar de nuevo. Devuelve el ultimo corte y el proximo.
+const SESSION_CUT_HOUR_UTC = 3 + UY_OFFSET_HOURS;
+export function lastSessionCut(now: Date = new Date()): Date {
+  const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), SESSION_CUT_HOUR_UTC));
+  return now.getTime() >= today.getTime() ? today : new Date(today.getTime() - DAY_MS);
+}
+export const nextSessionCut = (now: Date = new Date()): Date => new Date(lastSessionCut(now).getTime() + DAY_MS);
+export const toSqlUtc = (date: Date): string => date.toISOString().slice(0, 19).replace("T", " ");
+
 export type JoyasPeriod = "day" | "week" | "month";
 
 const pad = (value: number) => String(value).padStart(2, "0");
