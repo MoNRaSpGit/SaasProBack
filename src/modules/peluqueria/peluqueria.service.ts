@@ -7,7 +7,7 @@ import { DatabaseService } from "../../shared/database/database.service";
 import { CreatePeluqueriaOwnerReservationDto } from "./dto/create-owner-reservation.dto";
 import { CreatePeluqueriaReservationDto } from "./dto/create-peluqueria-reservation.dto";
 import { SavePeluqueriaScheduleDto } from "./dto/save-peluqueria-schedule.dto";
-import { addDays, buildSlotsForWeekday, DAYS_AHEAD, isValidSlot, lockedOptionalTimes, montevideoNow, overlappingSlots, weekdayOf, normalizePhone, parseSchedule, parseServices, serviceLabel, validateScheduleInput } from "./peluqueria-schedule";
+import { addDays, buildSlotsForWeekday, DAYS_AHEAD, isValidSlot, isPastCancelledTurno, lockedOptionalTimes, montevideoNow, overlappingSlots, weekdayOf, normalizePhone, parseSchedule, parseServices, serviceLabel, validateScheduleInput } from "./peluqueria-schedule";
 import { PeluqueriaAdminSettings, PeluqueriaViewFeedItem, PeluqueriaViewFeedKind, PeluqueriaViewStats, PeluqueriaBusySlot, PeluqueriaGalleryPhoto, PeluqueriaReservation, PeluqueriaSalonPublic, PeluqueriaServiceItem } from "./peluqueria.types";
 
 type SalonRow = RowDataPacket & { id: number; slug: string; name: string; logo_url: string | null; schedule_json: string; services_json: string | null; theme: string | null; gallery_enabled: number; gallery_json: string | null; policy_text: string | null; policy_enabled: number; show_prices: number };
@@ -491,6 +491,7 @@ export class PeluqueriaService {
     for (const row of events) {
       const label = labelOf(new Date(row.at));
       if (label < first) continue;
+      if (row.event === "client_cancel" && isPastCancelledTurno(row.detail, row.at)) continue;
       totals[row.event] = (totals[row.event] ?? 0) + 1;
       if (row.event === "client_visit") perDay.set(label, (perDay.get(label) ?? 0) + 1);
       // La cancelacion guarda "nombre · celular · peluquero · turno ..."; en la lista no hace falta el celular.
@@ -675,10 +676,13 @@ export class PeluqueriaService {
     const rows = await this.databaseService.query<(RowDataPacket & { id: number; detail: string | null; at: string })[]>(
       `SELECT id, detail, DATE_FORMAT(occurred_at, '%Y-%m-%dT%H:%i:%sZ') AS at FROM saas_peluqueria_events
        WHERE salon_id = ? AND event = 'client_cancel' AND occurred_at >= NOW() - INTERVAL 14 DAY
-       ORDER BY id DESC LIMIT 20`,
+       ORDER BY id DESC LIMIT 60`,
       [salonId]
     );
-    return rows.map((row) => ({ id: Number(row.id), detail: row.detail ?? "", at: row.at }));
+    return rows
+      .filter((row) => !isPastCancelledTurno(row.detail, row.at))
+      .slice(0, 20)
+      .map((row) => ({ id: Number(row.id), detail: row.detail ?? "", at: row.at }));
   }
 
   // Turno cargado por el dueño en SU local (salonId sale de su sesion).

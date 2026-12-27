@@ -109,6 +109,21 @@ export function isValidSlot(schedule: PeluqueriaSchedule, dateKey: string, time:
 }
 
 // "Ahora" en Montevideo (el servidor corre en UTC).
+// Cancelaciones viejas (27/12/2026): el aviso guarda "... · turno 22/12 10:00 · ..." (sin año). Si ese día ya
+// pasó (en Montevideo), la cancelación ya no le sirve al dueño y no se muestra. Sin fecha legible: se muestra.
+export function isPastCancelledTurno(detail: string | null | undefined, occurredAtIso: string): boolean {
+  const match = /turno (\d{2})\/(\d{2})/.exec(detail ?? "");
+  if (!match) return false;
+  const day = match[1];
+  const month = match[2];
+  const today = montevideoNow().date;
+  const eventDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Montevideo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(occurredAtIso));
+  let year = Number(eventDate.slice(0, 4));
+  // Cancelo en diciembre un turno de enero: el turno es del año siguiente.
+  if (Number(month) < Number(eventDate.slice(5, 7)) - 6) year += 1;
+  return `${year}-${month}-${day}` < today;
+}
+
 export function montevideoNow(): { date: string; time: string } {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/Montevideo",
