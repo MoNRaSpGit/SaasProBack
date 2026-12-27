@@ -90,6 +90,11 @@ export class CrujiWebOrderLineDto {
   @IsOptional()
   @IsBoolean()
   reinforced?: boolean;
+
+  // "Con papas" (27/12/2026): solo cuenta en los Sándwiches (+$60), el servidor lo valida.
+  @IsOptional()
+  @IsBoolean()
+  withFries?: boolean;
 }
 
 export class CreateCrujiWebOrderDto {

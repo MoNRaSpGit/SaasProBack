@@ -33,6 +33,8 @@ const INCLUDED_SAUCES = 0;
 const EXTRA_SAUCE_PRICE = 40;
 // "Reforzado" (19/12/2026): +$100 en cualquier producto (igual que cruji.menu.ts del front y la web).
 const REINFORCED_PRICE = 100;
+// "Con papas" de los Sándwiches (27/12/2026). Mismo valor que frontend-cruji y la web.
+const FRIES_PRICE = 60;
 // Envio de los pedidos web con delivery (19/12/2026). Mismo valor que la web.
 const WEB_SHIPPING_PRICE = 60;
 const WEB_PER_IP = { max: 5, windowMs: 10 * 60 * 1000 };
@@ -52,8 +54,8 @@ export class CrujiService {
     if (!customerName) throw new BadRequestException("Falta el nombre.");
     if (dto.mode === "delivery" && !(dto.address ?? "").trim()) throw new BadRequestException("Falta la dirección.");
 
-    const products = await this.databaseService.query<(RowDataPacket & { id: string; name: string; price: string })[]>(
-      `SELECT id, name, price FROM saas_cruji_products WHERE workspace_id = ? AND active = 1`,
+    const products = await this.databaseService.query<(RowDataPacket & { id: string; name: string; price: string; category: string })[]>(
+      `SELECT p.id, p.name, p.price, c.name AS category FROM saas_cruji_products p JOIN saas_cruji_categories c ON c.id = p.category_id WHERE p.workspace_id = ? AND p.active = 1`,
       [WEB_WORKSPACE]
     );
     const ingredientRows = await this.databaseService.query<(RowDataPacket & { product_id: string; name: string })[]>(
@@ -83,16 +85,18 @@ export class CrujiService {
       if (sauceTotal > 9) throw new BadRequestException("Demasiadas salsas en un mismo combo.");
       const sauces = [...counts].map(([label, n]) => (n > 1 ? label + " x" + n : label));
       let name = product.name;
+      const withFries = input.withFries === true && product.category === "Sándwiches";
       if (input.reinforced) name += " · reforzado";
+      if (withFries) name += " · con papas";
       if (swapTo) name += " · con " + swapTo.toLowerCase();
       if (sauces.length) name += " · " + sauces.map((sauce) => sauce.toLowerCase()).join(", ");
       return {
         productId: product.id,
         name,
         baseName: product.name,
-        price: Number(product.price) + Math.max(0, sauceTotal - INCLUDED_SAUCES) * EXTRA_SAUCE_PRICE + (input.reinforced ? REINFORCED_PRICE : 0),
+        price: Number(product.price) + Math.max(0, sauceTotal - INCLUDED_SAUCES) * EXTRA_SAUCE_PRICE + (input.reinforced ? REINFORCED_PRICE : 0) + (withFries ? FRIES_PRICE : 0),
         qty: input.qty,
-        extras: [...(input.reinforced ? ["Reforzado"] : []), ...(swapTo ? [swapTo] : []), ...sauces],
+        extras: [...(input.reinforced ? ["Reforzado"] : []), ...(withFries ? ["Papas"] : []), ...(swapTo ? [swapTo] : []), ...sauces],
         removed: swapTo && choice ? [choice[0]] : []
       };
     });
