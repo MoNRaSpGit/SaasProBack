@@ -85,3 +85,11 @@ export type PeluqueriaOwner = {
   salonSlug: string;
   salonName: string;
 };
+
+// Seccion "Vistas" del dueño (27/12/2026).
+export type PeluqueriaViewStats = {
+  days: number;
+  visits: number;
+  perDay: { date: string; visits: number }[];
+  actions: { prices: number; gallery: number; calendar: number; bookTap: number; booked: number; cancelled: number };
+};

@@ -8,7 +8,7 @@ import { CreatePeluqueriaOwnerReservationDto } from "./dto/create-owner-reservat
 import { CreatePeluqueriaReservationDto } from "./dto/create-peluqueria-reservation.dto";
 import { SavePeluqueriaScheduleDto } from "./dto/save-peluqueria-schedule.dto";
 import { addDays, buildSlotsForWeekday, DAYS_AHEAD, isValidSlot, lockedOptionalTimes, montevideoNow, overlappingSlots, weekdayOf, normalizePhone, parseSchedule, parseServices, serviceLabel, validateScheduleInput } from "./peluqueria-schedule";
-import { PeluqueriaAdminSettings, PeluqueriaBusySlot, PeluqueriaGalleryPhoto, PeluqueriaReservation, PeluqueriaSalonPublic, PeluqueriaServiceItem } from "./peluqueria.types";
+import { PeluqueriaAdminSettings, PeluqueriaViewStats, PeluqueriaBusySlot, PeluqueriaGalleryPhoto, PeluqueriaReservation, PeluqueriaSalonPublic, PeluqueriaServiceItem } from "./peluqueria.types";
 
 type SalonRow = RowDataPacket & { id: number; slug: string; name: string; logo_url: string | null; schedule_json: string; services_json: string | null; theme: string | null; gallery_enabled: number; gallery_json: string | null; policy_text: string | null; policy_enabled: number; show_prices: number };
 
@@ -454,10 +454,60 @@ export class PeluqueriaService {
 
   // Alguien abrio el link de reservar de un local (sin login).
   // event: "client_visit" (abrio el link) o "client_prices" (miro los precios, 04/12/2026).
-  async recordVisit(slug: string, event: "client_visit" | "client_prices" | "client_calendar" = "client_visit"): Promise<{ ok: true }> {
+  async recordVisit(slug: string, event: "client_visit" | "client_prices" | "client_calendar" | "client_gallery" | "client_book_tap" = "client_visit"): Promise<{ ok: true }> {
     const salon = await this.getSalonRow(slug);
     await this.logEvent(salon.id, null, event);
     return { ok: true };
+  }
+
+  // Seccion "Vistas" del dueño (27/12/2026): cuanta gente entro a su link y que hizo. Sale de los
+  // mismos eventos que ya van a Movimientos (una visita por celular/IP cada 30 min) + las reservas
+  // reales. Los dias se cuentan en hora de Montevideo. Solo lectura.
+  async getViewStats(salonId: number, daysInput: number): Promise<PeluqueriaViewStats> {
+    const days = Math.min(Math.max(Math.floor(daysInput) || 7, 1), 30);
+    const labelOf = (date: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Montevideo", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+    const labels: string[] = [];
+    for (let back = days - 1; back >= 0; back--) labels.push(labelOf(new Date(Date.now() - back * 24 * 60 * 60 * 1000)));
+    const first = labels[0];
+    // Un dia de margen por la zona horaria; despues se filtra por la fecha de Montevideo.
+    const since = new Date(Date.now() - (days + 1) * 24 * 60 * 60 * 1000);
+
+    const events = await this.databaseService.query<(RowDataPacket & { event: string; at: string })[]>(
+      `SELECT event, DATE_FORMAT(occurred_at, '%Y-%m-%dT%H:%i:%sZ') AS at FROM saas_peluqueria_events
+       WHERE salon_id = ? AND occurred_at >= ? AND event IN ('client_visit','client_prices','client_calendar','client_gallery','client_book_tap','client_cancel')`,
+      [salonId, since]
+    );
+    const perDay = new Map<string, number>(labels.map((label) => [label, 0]));
+    const totals: Record<string, number> = {};
+    for (const row of events) {
+      const label = labelOf(new Date(row.at));
+      if (label < first) continue;
+      totals[row.event] = (totals[row.event] ?? 0) + 1;
+      if (row.event === "client_visit") perDay.set(label, (perDay.get(label) ?? 0) + 1);
+    }
+
+    // Reservas que hicieron los clientes (sin las que cargo el dueño a mano).
+    const booked = await this.databaseService.query<(RowDataPacket & { created_at: string })[]>(
+      `SELECT DATE_FORMAT(r.created_at, '%Y-%m-%dT%H:%i:%sZ') AS created_at FROM saas_peluqueria_reservations r
+       WHERE r.salon_id = ? AND r.created_at >= ?
+         AND NOT EXISTS (SELECT 1 FROM saas_peluqueria_events e WHERE e.salon_id = r.salon_id AND e.event = 'manual_reservation' AND e.ref_id = r.id)`,
+      [salonId, since]
+    );
+    const bookedCount = booked.filter((row) => labelOf(new Date(row.created_at)) >= first).length;
+
+    return {
+      days,
+      visits: totals.client_visit ?? 0,
+      perDay: labels.map((date) => ({ date, visits: perDay.get(date) ?? 0 })),
+      actions: {
+        prices: totals.client_prices ?? 0,
+        gallery: totals.client_gallery ?? 0,
+        calendar: totals.client_calendar ?? 0,
+        bookTap: totals.client_book_tap ?? 0,
+        booked: bookedCount,
+        cancelled: totals.client_cancel ?? 0
+      }
+    };
   }
 
   async saveSchedule(salonId: number, dto: SavePeluqueriaScheduleDto, userId: number | null = null): Promise<PeluqueriaAdminSettings> {

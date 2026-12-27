@@ -135,6 +135,24 @@ export class PeluqueriaController {
     return this.peluqueriaService.recordVisit(slug, "client_calendar");
   }
 
+  // Abrio "Mis trabajos" (27/12/2026, seccion Vistas del dueño). Mismo freno.
+  @HttpCode(HttpStatus.OK)
+  @Post("salons/:slug/gallery-view")
+  async recordGalleryView(@Req() req: Request, @Param("slug") slug: string) {
+    if (!/^[a-z0-9-]{1,40}$/.test(slug)) return { ok: true };
+    if (!shouldCountVisit(`${getClientIp(req)}|${slug}|gallery`)) return { ok: true };
+    return this.peluqueriaService.recordVisit(slug, "client_gallery");
+  }
+
+  // Toco un horario para reservar (27/12/2026, seccion Vistas del dueño). Mismo freno.
+  @HttpCode(HttpStatus.OK)
+  @Post("salons/:slug/book-tap")
+  async recordBookTap(@Req() req: Request, @Param("slug") slug: string) {
+    if (!/^[a-z0-9-]{1,40}$/.test(slug)) return { ok: true };
+    if (!shouldCountVisit(`${getClientIp(req)}|${slug}|booktap`)) return { ok: true };
+    return this.peluqueriaService.recordVisit(slug, "client_book_tap");
+  }
+
   @Post("salons/:slug/reservations")
   createReservation(@Param("slug") slug: string, @Body() dto: CreatePeluqueriaReservationDto) {
     return this.peluqueriaService.createReservation(slug, dto);
@@ -234,6 +252,13 @@ export class PeluqueriaController {
   async recordOwnerEvent(@Headers("authorization") authorization: string | undefined, @Body() dto: CreatePeluqueriaOwnerEventDto) {
     const owner = await this.requireOwner(authorization);
     return this.peluqueriaService.recordOwnerEvent(owner.salonId, owner.id, dto.event);
+  }
+
+  // Seccion "Vistas" (27/12/2026): solo de SU local (salonId sale de la sesion).
+  @Get("admin/views")
+  async getViews(@Headers("authorization") authorization: string | undefined, @Query("days") days?: string) {
+    const owner = await this.requireOwner(authorization);
+    return this.peluqueriaService.getViewStats(owner.salonId, Number(days) || 7);
   }
 
   @Get("admin/settings")
