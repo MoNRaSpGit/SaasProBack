@@ -8,7 +8,7 @@ import { CreatePeluqueriaOwnerReservationDto } from "./dto/create-owner-reservat
 import { CreatePeluqueriaReservationDto } from "./dto/create-peluqueria-reservation.dto";
 import { SavePeluqueriaScheduleDto } from "./dto/save-peluqueria-schedule.dto";
 import { addDays, buildSlotsForWeekday, DAYS_AHEAD, isValidSlot, lockedOptionalTimes, montevideoNow, overlappingSlots, weekdayOf, normalizePhone, parseSchedule, parseServices, serviceLabel, validateScheduleInput } from "./peluqueria-schedule";
-import { PeluqueriaAdminSettings, PeluqueriaViewStats, PeluqueriaBusySlot, PeluqueriaGalleryPhoto, PeluqueriaReservation, PeluqueriaSalonPublic, PeluqueriaServiceItem } from "./peluqueria.types";
+import { PeluqueriaAdminSettings, PeluqueriaViewFeedItem, PeluqueriaViewFeedKind, PeluqueriaViewStats, PeluqueriaBusySlot, PeluqueriaGalleryPhoto, PeluqueriaReservation, PeluqueriaSalonPublic, PeluqueriaServiceItem } from "./peluqueria.types";
 
 type SalonRow = RowDataPacket & { id: number; slug: string; name: string; logo_url: string | null; schedule_json: string; services_json: string | null; theme: string | null; gallery_enabled: number; gallery_json: string | null; policy_text: string | null; policy_enabled: number; show_prices: number };
 
@@ -472,28 +472,47 @@ export class PeluqueriaService {
     // Un dia de margen por la zona horaria; despues se filtra por la fecha de Montevideo.
     const since = new Date(Date.now() - (days + 1) * 24 * 60 * 60 * 1000);
 
-    const events = await this.databaseService.query<(RowDataPacket & { event: string; at: string })[]>(
-      `SELECT event, DATE_FORMAT(occurred_at, '%Y-%m-%dT%H:%i:%sZ') AS at FROM saas_peluqueria_events
+    const events = await this.databaseService.query<(RowDataPacket & { event: string; at: string; detail: string | null })[]>(
+      `SELECT event, detail, DATE_FORMAT(occurred_at, '%Y-%m-%dT%H:%i:%sZ') AS at FROM saas_peluqueria_events
        WHERE salon_id = ? AND occurred_at >= ? AND event IN ('client_visit','client_prices','client_calendar','client_gallery','client_book_tap','client_cancel')`,
       [salonId, since]
     );
     const perDay = new Map<string, number>(labels.map((label) => [label, 0]));
     const totals: Record<string, number> = {};
+    const feed: PeluqueriaViewFeedItem[] = [];
+    const feedKinds: Record<string, PeluqueriaViewFeedKind> = {
+      client_visit: "visit",
+      client_prices: "prices",
+      client_gallery: "gallery",
+      client_calendar: "calendar",
+      client_book_tap: "bookTap",
+      client_cancel: "cancelled"
+    };
     for (const row of events) {
       const label = labelOf(new Date(row.at));
       if (label < first) continue;
       totals[row.event] = (totals[row.event] ?? 0) + 1;
       if (row.event === "client_visit") perDay.set(label, (perDay.get(label) ?? 0) + 1);
+      // La cancelacion guarda "nombre · celular · peluquero · turno ..."; en la lista no hace falta el celular.
+      const detail = row.event === "client_cancel" && row.detail ? row.detail.split(" · ").filter((_, index) => index !== 1).join(" · ") : undefined;
+      feed.push({ at: row.at, kind: feedKinds[row.event], ...(detail ? { detail } : {}) });
     }
 
     // Reservas que hicieron los clientes (sin las que cargo el dueño a mano).
-    const booked = await this.databaseService.query<(RowDataPacket & { created_at: string })[]>(
-      `SELECT DATE_FORMAT(r.created_at, '%Y-%m-%dT%H:%i:%sZ') AS created_at FROM saas_peluqueria_reservations r
+    const booked = await this.databaseService.query<(RowDataPacket & { created_at: string; client_name: string; peluquero: string; turno: string; hora: string; service_name: string | null })[]>(
+      `SELECT DATE_FORMAT(r.created_at, '%Y-%m-%dT%H:%i:%sZ') AS created_at, r.client_name, r.peluquero,
+              DATE_FORMAT(r.reservation_date, '%d/%m') AS turno, r.reservation_time AS hora, r.service_name
+       FROM saas_peluqueria_reservations r
        WHERE r.salon_id = ? AND r.created_at >= ?
          AND NOT EXISTS (SELECT 1 FROM saas_peluqueria_events e WHERE e.salon_id = r.salon_id AND e.event = 'manual_reservation' AND e.ref_id = r.id)`,
       [salonId, since]
     );
-    const bookedCount = booked.filter((row) => labelOf(new Date(row.created_at)) >= first).length;
+    const bookedRows = booked.filter((row) => labelOf(new Date(row.created_at)) >= first);
+    const bookedCount = bookedRows.length;
+    for (const row of bookedRows) {
+      feed.push({ at: row.created_at, kind: "booked", detail: [row.client_name, row.peluquero, `turno ${row.turno} ${row.hora}`, row.service_name].filter(Boolean).join(" · ") });
+    }
+    feed.sort((a, b) => b.at.localeCompare(a.at));
 
     return {
       days,
@@ -506,7 +525,8 @@ export class PeluqueriaService {
         bookTap: totals.client_book_tap ?? 0,
         booked: bookedCount,
         cancelled: totals.client_cancel ?? 0
-      }
+      },
+      feed: feed.slice(0, 200)
     };
   }
 

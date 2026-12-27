@@ -92,4 +92,9 @@ export type PeluqueriaViewStats = {
   visits: number;
   perDay: { date: string; visits: number }[];
   actions: { prices: number; gallery: number; calendar: number; bookTap: number; booked: number; cancelled: number };
+  // Lista de lo que paso, lo mas nuevo primero (como Movimientos). Tope: 200.
+  feed: PeluqueriaViewFeedItem[];
 };
+
+export type PeluqueriaViewFeedKind = "visit" | "prices" | "gallery" | "calendar" | "bookTap" | "booked" | "cancelled";
+export type PeluqueriaViewFeedItem = { at: string; kind: PeluqueriaViewFeedKind; detail?: string };
