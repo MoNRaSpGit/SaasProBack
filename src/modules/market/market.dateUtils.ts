@@ -29,6 +29,15 @@ export function lastDayCutUtc(now = new Date()): string {
   return toSql(new Date(Date.UTC(year, month - 1, day, MONTEVIDEO_UTC_OFFSET_HOURS + DAY_CUT_HOUR, 0, 0)));
 }
 
+// Proximo corte de las 4:00 (Montevideo): ahi vencen TODAS las sesiones (27/12/2026, pedido explicito:
+// que nadie quede con la sesion abierta de un dia para el otro, en ningun equipo).
+export function nextDayCutDate(now = new Date()): Date {
+  const cutHourUtc = MONTEVIDEO_UTC_OFFSET_HOURS + DAY_CUT_HOUR;
+  const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), cutHourUtc, 0, 0));
+  if (next.getTime() <= now.getTime()) next.setUTCDate(next.getUTCDate() + 1);
+  return next;
+}
+
 // Rango (UTC) de un dia comercial: de las 4:00 de ese dia a las 4:00 del siguiente.
 export function buildDayRangeUtc(dateLabel: string): { startIso: string; endIso: string } {
   const match = String(dateLabel || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);

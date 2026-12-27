@@ -5,6 +5,7 @@ import { RowDataPacket } from "mysql2";
 import { DatabaseService } from "../../shared/database/database.service";
 import { LoginMarketUserDto } from "./dto/login-market-user.dto";
 import { featuresForPlan, MarketFeature } from "./market-plans";
+import { nextDayCutDate } from "./market.dateUtils";
 import type { MarketRole, MarketUser } from "./market.types";
 
 type UserRow = RowDataPacket & {
@@ -27,7 +28,7 @@ const USER_FROM = `FROM saas_market_users u JOIN saas_market_tenants t ON t.id =
 
 // Sesiones por token opaco (mismo esquema que gym/qq, no JWT). No hay registro publico: los
 // clientes y sus usuarios se crean con scripts/create-market-tenant.js.
-const SESSION_TTL_DAYS = 30;
+// La sesion vence sola en el proximo corte de las 4:00 (nextDayCutDate): hay que volver a entrar una vez por dia.
 // Una sola sesion por usuario (20/12/2026): se considera "en uso" si la app aviso hace menos de esto.
 const IN_USE_MINUTES = 3;
 
@@ -65,7 +66,7 @@ export class MarketAuthService {
     await this.databaseService.execute(`UPDATE ${sessions} SET s.replaced_at = NOW() WHERE ${scope} AND s.replaced_at IS NULL`, scopeParams);
 
     const token = randomBytes(32).toString("hex");
-    const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000);
+    const expiresAt = nextDayCutDate();
     await this.databaseService.execute(`INSERT INTO saas_market_sessions (user_id, token, expires_at, last_seen_at) VALUES (?, ?, ?, NOW())`, [row.id, token, expiresAt]);
     return { user: this.mapUser(row), token };
   }
