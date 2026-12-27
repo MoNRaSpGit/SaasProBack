@@ -61,7 +61,9 @@ export class MarketController {
   @HttpCode(HttpStatus.OK)
   @Post("auth/device")
   async linkDevice(@Headers("authorization") authorization: string | undefined) {
-    const admin = await this.auth.require(authorization, { admin: true });
+    // 27/12/2026: tambien lo puede vincular el usuario de ENTRADA (rol operario, ej. Leticia): la llave solo
+    // abre sesion de operario; para ser administrador siempre pide la clave del administrador.
+    const admin = await this.auth.require(authorization);
     const deviceKey = await this.auth.createDevice(admin);
     await this.eventsService.log(admin, "login", "Vinculó un equipo para entrar como operario");
     return { deviceKey };
