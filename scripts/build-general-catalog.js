@@ -38,6 +38,11 @@ const SOURCES = [
 const INTERNAL_TAG = /\s*\((?:ch|fd|che|img|imag|imagen|foto|sin imagen|verde)\)/gi;
 const cleanName = (value) => String(value ?? "").replace(INTERNAL_TAG, "").replace(/\s+/g, " ").trim();
 // Nombres que no dicen nada (carga manual o producto que no se encontro).
+// "manual" no es una categoria real (es como se cargo el producto): se ignora.
+const cleanCategory = (value) => {
+  const text = String(value ?? "").replace(/\s+/g, " ").trim();
+  return !text || /^manual$/i.test(text) ? null : text.slice(0, 80);
+};
 const PLACEHOLDER_NAME = /^(producto manual|producto no encontrado|sin nombre|nuevo producto)$/i;
 const keyName = (value) => cleanName(value).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 
@@ -73,7 +78,7 @@ async function main() {
     }
     if (extraIdx > -1) {
       const extra = JSON.parse(fs.readFileSync(process.argv[extraIdx + 1], "utf8"));
-      for (const row of extra) rows.push({ source: row.source || "extra", barcode: row.barcode, name: row.name, category: row.category || null });
+      for (const row of extra) rows.push({ source: row.source || "extra", barcode: row.barcode, name: row.name, category: cleanCategory(row.category) });
     }
 
     const byCode = new Map();
@@ -131,16 +136,24 @@ async function main() {
       updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       KEY idx_general_products_name (name(60))
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
-    // El nombre solo se reemplaza si el nuevo es mas largo; las fuentes se suman.
-    for (const entry of byCode.values()) {
-      await conn.execute(
-        `INSERT INTO saas_general_products (barcode, name, category, sources) VALUES (?, ?, ?, ?)
+    // El nombre solo se reemplaza si el nuevo es mas largo; las fuentes se suman. De a 200 filas por viaje.
+    const all = [...byCode.values()];
+    for (let i = 0; i < all.length; i += 200) {
+      const chunk = all.slice(i, i + 200);
+      await conn.query(
+        `INSERT INTO saas_general_products (barcode, name, category, sources) VALUES ?
          ON DUPLICATE KEY UPDATE
            name = IF(CHAR_LENGTH(VALUES(name)) > CHAR_LENGTH(name), VALUES(name), name),
            category = COALESCE(category, VALUES(category)),
-           sources = IF(FIND_IN_SET(?, REPLACE(sources, ' ', '')) > 0, sources, CONCAT(sources, ',', ?))`,
-        [entry.barcode, entry.name.slice(0, 200), entry.category, [...entry.sources].join(",").slice(0, 120), [...entry.sources][0], [...entry.sources].join(",")]
+           sources = LEFT(IF(LOCATE(VALUES(sources), sources) > 0, sources, CONCAT(sources, ',', VALUES(sources))), 120)`,
+        [chunk.map((entry) => [entry.barcode, entry.name.slice(0, 200), entry.category, [...entry.sources].join(",").slice(0, 120)])]
       );
+    }
+    // Ordena las fuentes sin repetidas (al correrlo de nuevo se anotan otra vez).
+    const [listed] = await conn.query("SELECT barcode, sources FROM saas_general_products WHERE sources LIKE '%,%'");
+    for (const row of listed) {
+      const clean = [...new Set(String(row.sources).split(",").filter(Boolean))].join(",");
+      if (clean !== row.sources) await conn.execute("UPDATE saas_general_products SET sources = ? WHERE barcode = ?", [clean, row.barcode]);
     }
     const [[total]] = await conn.query("SELECT COUNT(*) AS n FROM saas_general_products");
     console.log("tabla saas_general_products lista:", total.n, "productos");
