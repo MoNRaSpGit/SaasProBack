@@ -120,7 +120,7 @@ async function main() {
     fs.mkdirSync(outDir, { recursive: true });
     fs.writeFileSync(path.join(outDir, "general-catalog-revision.json"), JSON.stringify({ sinCodigoOExtranos: review, nombresQueNoCoinciden: conflicts }, null, 2));
 
-    console.log({ filasLeidas: rows.length, productosUnicos: byCode.size, codigosRepetidosUnificados: dupMerged, paraRevisar: review.length, nombresQueNoCoinciden: conflicts.length });
+    console.log({ filasLeidas: rows.length, productosUnicos: byCode.size - conflicts.length, dudososFuera: conflicts.length, codigosRepetidosUnificados: dupMerged, paraRevisar: review.length, nombresQueNoCoinciden: conflicts.length });
     console.log("ejemplos de unificacion:", [...byCode.values()].filter((e) => e.names.size > 1).slice(0, 5).map((e) => ({ codigo: e.barcode, quedo: e.name, otros: [...e.names].filter((n) => n !== e.name) })));
 
     if (!apply) {
@@ -137,7 +137,10 @@ async function main() {
       KEY idx_general_products_name (name(60))
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
     // El nombre solo se reemplaza si el nuevo es mas largo; las fuentes se suman. De a 200 filas por viaje.
-    const all = [...byCode.values()];
+    // Los codigos con nombres que no coinciden quedan FUERA hasta que el usuario los revise (27/12/2026).
+    const doubtful = new Set(conflicts.map((item) => item.barcode));
+    const all = [...byCode.values()].filter((entry) => !doubtful.has(entry.barcode));
+    if (doubtful.size) await conn.query("DELETE FROM saas_general_products WHERE barcode IN (?)", [[...doubtful]]).catch(() => undefined);
     for (let i = 0; i < all.length; i += 200) {
       const chunk = all.slice(i, i + 200);
       await conn.query(
