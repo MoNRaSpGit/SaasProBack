@@ -4,6 +4,7 @@ import { createHash } from "crypto";
 import { ResultSetHeader, RowDataPacket } from "mysql2";
 import { CloudinaryService } from "../../shared/cloudinary/cloudinary.service";
 import { DatabaseService } from "../../shared/database/database.service";
+import { GeneralCatalogService } from "../general-catalog/general-catalog.service";
 import { CreatePilotoProductDto } from "./dto/create-piloto-product.dto";
 import { CreatePilotoSaleDto } from "./dto/create-piloto-sale.dto";
 import { UpdatePilotoProductDto } from "./dto/update-piloto-product.dto";
@@ -85,8 +86,14 @@ export class PilotoService {
 
   constructor(
     private readonly databaseService: DatabaseService,
-    private readonly cloudinaryService: CloudinaryService
+    private readonly cloudinaryService: CloudinaryService,
+    private readonly generalCatalog: GeneralCatalogService
   ) {}
+
+  // Nombre sugerido desde la base general para un codigo que este comercio no tiene (el precio lo pone la persona).
+  async suggestName(barcode: string): Promise<{ name: string | null }> {
+    return { name: await this.generalCatalog.suggest(barcode) };
+  }
 
   async findByBarcode(barcode: string): Promise<{ item: PilotoProduct }> {
     const normalizedBarcode = normalizeBarcode(barcode);
@@ -208,6 +215,8 @@ export class PilotoService {
        ) VALUES (?, ?, ?, ?, ?, ?)`,
       [name, barcode, normalizedBarcode, dto.price, dto.stock ?? 0, dto.status ?? "active"]
     );
+    // Base general (28/12/2026): se anota sin esperar y sin poder frenar el alta (nunca lanza error).
+    void this.generalCatalog.feed("piloto", barcode, name);
 
     const rows = await this.databaseService.query<PilotoProductRow[]>(
       `SELECT ${PRODUCT_COLUMNS}

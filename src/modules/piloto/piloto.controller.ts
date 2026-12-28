@@ -86,6 +86,12 @@ export class PilotoController {
     return result;
   }
 
+  // Nombre sugerido de la base general para un codigo desconocido (28/12/2026).
+  @Get("products/suggest/:barcode")
+  suggestName(@Param("barcode") barcode: string) {
+    return this.pilotoService.suggestName(barcode);
+  }
+
   @Get("products/barcode/:barcode")
   findByBarcode(@Param("barcode") barcode: string) {
     return this.pilotoService.findByBarcode(barcode);

@@ -1,10 +1,10 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { RowDataPacket } from "mysql2";
 import { DatabaseService } from "../../shared/database/database.service";
-import { MarketUser } from "./market.types";
 
 // Base GENERAL de productos (28/12/2026). Solo codigo + nombre + categoria: nunca precio, stock ni fotos.
-// 1) Cada producto NUEVO que un comercio de Market da de alta se anota aca (feed). Nunca pisa un nombre que ya
+// La usan Market, Piloto, Gaby y (por la puerta con clave, ver general-catalog.controller.ts) La Claudia.
+// 1) Cada producto NUEVO que un comercio da de alta se anota aca (feed). Nunca pisa un nombre que ya
 //    esta; si el nombre es distinto queda en el registro como "para revisar".
 // 2) Cuando alguien escanea un codigo que su comercio no tiene, se le SUGIERE el nombre (suggest). El precio
 //    lo pone siempre la persona.
@@ -43,8 +43,8 @@ const normalizeForCompare = (value: string) =>
     .trim();
 
 @Injectable()
-export class MarketGeneralCatalogService {
-  private readonly logger = new Logger(MarketGeneralCatalogService.name);
+export class GeneralCatalogService {
+  private readonly logger = new Logger(GeneralCatalogService.name);
   private ensured = false;
 
   constructor(private readonly databaseService: DatabaseService) {}
@@ -73,14 +73,14 @@ export class MarketGeneralCatalogService {
     this.ensured = true;
   }
 
-  // Anota un producto nuevo de un comercio. NUNCA lanza error ni frena el alta del comercio.
-  async feed(user: MarketUser, rawBarcode: string, rawName: string): Promise<void> {
+  // Anota un producto nuevo de un comercio. source = quien lo cargo ("piloto", "gaby", "laclaudia",
+  // "market-<comercio>"). NUNCA lanza error ni frena el alta del comercio.
+  async feed(source: string, rawBarcode: string, rawName: string): Promise<void> {
     try {
-      if (user.tenantSlug.startsWith("mkttest")) return; // comercios de prueba: no cuentan
+      if (!/^[a-z0-9_-]{2,60}$/.test(source) || source.startsWith("market-mkttest")) return; // comercios de prueba: no cuentan
       const barcode = validGeneralBarcode(rawBarcode);
       const name = cleanGeneralName(rawName);
       if (!barcode || !name) return;
-      const source = `market-${user.tenantSlug}`;
       await this.ensureTables();
 
       const rows = await this.databaseService.query<(RowDataPacket & { name: string; sources: string })[]>(

@@ -9,8 +9,9 @@ export type GeneralEventRow = { t: string; label: string; detail: string };
 
 const iso = (column: string) => `DATE_FORMAT(${column}, '%Y-%m-%dT%H:%i:%s')`;
 const sourceLabel = (source: string) => {
-  const name = source.replace(/^market-/, "");
-  return name.charAt(0).toUpperCase() + name.slice(1);
+  const nice = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
+  if (source === "laclaudia") return "La Claudia";
+  return source.startsWith("market-") ? `Market · ${nice(source.slice(7))}` : nice(source);
 };
 
 export async function generalEvents(db: DatabaseService, dayLabel?: string): Promise<GeneralEventRow[]> {

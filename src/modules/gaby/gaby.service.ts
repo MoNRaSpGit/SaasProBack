@@ -3,6 +3,7 @@ import { createHash } from "crypto";
 import { ResultSetHeader, RowDataPacket } from "mysql2";
 import { CloudinaryService } from "../../shared/cloudinary/cloudinary.service";
 import { DatabaseService } from "../../shared/database/database.service";
+import { GeneralCatalogService } from "../general-catalog/general-catalog.service";
 import { CreateGabyProductDto } from "./dto/create-gaby-product.dto";
 import { CreateGabySaleDto } from "./dto/create-gaby-sale.dto";
 import { UpdateGabyProductDto } from "./dto/update-gaby-product.dto";
@@ -86,8 +87,14 @@ export class GabyService {
 
   constructor(
     private readonly databaseService: DatabaseService,
-    private readonly cloudinaryService: CloudinaryService
+    private readonly cloudinaryService: CloudinaryService,
+    private readonly generalCatalog: GeneralCatalogService
   ) {}
+
+  // Nombre sugerido desde la base general para un codigo que este comercio no tiene (el precio lo pone la persona).
+  async suggestName(barcode: string): Promise<{ name: string | null }> {
+    return { name: await this.generalCatalog.suggest(barcode) };
+  }
 
   async findByBarcode(barcode: string): Promise<{ item: GabyProduct }> {
     const normalizedBarcode = normalizeBarcode(barcode);

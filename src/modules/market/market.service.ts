@@ -6,7 +6,7 @@ import { CreateMarketProductDto } from "./dto/create-market-product.dto";
 import { CreateMarketSaleDto } from "./dto/create-market-sale.dto";
 import { UpdateMarketProductDto } from "./dto/update-market-product.dto";
 import { MarketEventsService } from "./market-events.service";
-import { MarketGeneralCatalogService } from "./market-general-catalog.service";
+import { GeneralCatalogService } from "../general-catalog/general-catalog.service";
 import { MarketShiftsService } from "./market-shifts.service";
 import { tenantTable } from "./market-schema";
 import { buildDayRangeUtc, DAY_CUT_HOUR, getBusinessDateLabel } from "./market.dateUtils";
@@ -68,7 +68,7 @@ export class MarketService {
     private readonly databaseService: DatabaseService,
     private readonly eventsService: MarketEventsService,
     private readonly shiftsService: MarketShiftsService,
-    private readonly generalCatalog: MarketGeneralCatalogService
+    private readonly generalCatalog: GeneralCatalogService
   ) {}
 
   // Nombre sugerido desde la base general para un codigo que este comercio no tiene (el precio lo pone la persona).
@@ -134,7 +134,7 @@ export class MarketService {
     );
     await this.eventsService.log(user, "product_created", `Alta de producto: ${name} a ${money(dto.price)}`);
     // Base general (28/12/2026): se anota sin esperar y sin poder frenar el alta (nunca lanza error).
-    void this.generalCatalog.feed(user, barcode, name);
+    void this.generalCatalog.feed(`market-${user.tenantSlug}`, barcode, name);
     return this.getProductOrThrow(user.tenantId, result.insertId);
   }
 
