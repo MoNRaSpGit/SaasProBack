@@ -262,6 +262,7 @@ export class GabyService {
     );
 
     const product = this.mapProduct(rows[0]);
+    void this.generalCatalog.feed("gaby", barcode, name);
     if (PRODUCT_LOOKUP_CACHE_ENABLED) {
       this.setProductLookupCache(normalizedBarcode, product);
     }
