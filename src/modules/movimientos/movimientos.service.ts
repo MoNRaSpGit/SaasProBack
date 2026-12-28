@@ -1,3 +1,4 @@
+import { generalEvents, generalLastActivity } from "./movimientos.general";
 import { joyasEvents, joyasLastActivity, joyasNumbers } from "./movimientos.joyas";
 import { loadMarketTenants, marketEvents, marketLastActivity, marketNumbers } from "./movimientos.market";
 import { Injectable, Logger } from "@nestjs/common";
@@ -358,7 +359,8 @@ export class MovimientosService {
       { key: "oriol", label: "Oriol · cuenta corriente" },
       { key: "reservas", label: "Reservas" },
       { key: "market", label: "Market" },
-      { key: "joyas", label: "Joyas" }
+      { key: "joyas", label: "Joyas" },
+      { key: "general", label: "Base general (productos nuevos)" }
     ];
     return Promise.all(apps.map((app) => this.summarizeApp(app.key, app.label, dayLabel)));
   }
@@ -437,6 +439,7 @@ export class MovimientosService {
     }
     if (key === "market") return marketLastActivity(this.databaseService);
     if (key === "joyas") return joyasLastActivity(this.databaseService);
+    if (key === "general") return generalLastActivity(this.databaseService);
     // Tablas y columnas fijas de este archivo (nunca del pedido).
     // El tercer dato filtra lo que no cuenta (mismo criterio que el detalle).
     const sources: Record<string, Array<[string, string, string?]>> = {
@@ -700,6 +703,10 @@ export class MovimientosService {
         return this.detailMarket(dayLabel, client);
       case "joyas":
         return this.detailJoyas(dayLabel);
+      case "general": {
+        const events = await generalEvents(this.databaseService, dayLabel);
+        return events.sort((a, b) => b.t.localeCompare(a.t)).map((event) => ({ time: formatMontevideoTime(event.t), label: event.label, detail: event.detail }));
+      }
       case "eme":
         return this.detailEme(dayLabel);
       case "cruji":

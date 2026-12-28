@@ -127,6 +127,13 @@ export class MarketController {
     return this.marketService.findByBarcode(user, barcode);
   }
 
+  // Nombre sugerido de la base general para un codigo que el comercio no tiene (28/12/2026).
+  @Get("products/suggest/:barcode")
+  async suggestName(@Headers("authorization") authorization: string | undefined, @Param("barcode") barcode: string) {
+    await this.auth.require(authorization, { feature: "sell" });
+    return this.marketService.suggestName(barcode);
+  }
+
   @Post("products")
   async createProduct(@Headers("authorization") authorization: string | undefined, @Body() dto: CreateMarketProductDto) {
     const user = await this.auth.require(authorization, { feature: "sell" });

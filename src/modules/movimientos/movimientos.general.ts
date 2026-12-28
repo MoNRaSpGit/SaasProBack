@@ -1,0 +1,41 @@
+import { RowDataPacket } from "mysql2";
+import { DatabaseService } from "../../shared/database/database.service";
+import { dayRangeUtc } from "./movimientos.dateUtils";
+
+// Base GENERAL de productos en Movimientos (28/12/2026). SOLO LECTURA. Muestra los productos NUEVOS que
+// fueron entrando a la base general desde los comercios (y los de "nombre distinto, para revisar").
+// Sale de saas_general_product_log (ver market-general-catalog.service.ts).
+export type GeneralEventRow = { t: string; label: string; detail: string };
+
+const iso = (column: string) => `DATE_FORMAT(${column}, '%Y-%m-%dT%H:%i:%s')`;
+const sourceLabel = (source: string) => {
+  const name = source.replace(/^market-/, "");
+  return name.charAt(0).toUpperCase() + name.slice(1);
+};
+
+export async function generalEvents(db: DatabaseService, dayLabel?: string): Promise<GeneralEventRow[]> {
+  const { start, end } = dayRangeUtc(dayLabel);
+  try {
+    const rows = await db.query<(RowDataPacket & { t: string; barcode: string; name: string; source: string; event: string })[]>(
+      `SELECT ${iso("created_at")} AS t, barcode, name, source, event FROM saas_general_product_log WHERE created_at >= ? AND created_at < ?`,
+      [start, end]
+    );
+    return rows.map((row) => ({
+      t: row.t,
+      label: row.event === "conflict" ? "Nombre distinto (para revisar)" : "Producto nuevo en la base general",
+      detail: `${row.name} · ${row.barcode} · ${sourceLabel(row.source)}`
+    }));
+  } catch {
+    return []; // la tabla se crea con el primer producto nuevo
+  }
+}
+
+export async function generalLastActivity(db: DatabaseService): Promise<string | null> {
+  try {
+    const rows = await db.query<(RowDataPacket & { t: string | null })[]>(`SELECT ${iso("MAX(created_at)")} AS t FROM saas_general_product_log`);
+    const last = rows[0]?.t;
+    return last ? `${last}Z` : null;
+  } catch {
+    return null;
+  }
+}
