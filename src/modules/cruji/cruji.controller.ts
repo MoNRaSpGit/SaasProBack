@@ -4,6 +4,8 @@ import { bearerToken, CrujiAuthGuard, CrujiAuthService, CrujiPublic, type CrujiU
 import { AddCrujiCategoryDto, CreateCrujiClientDto, CreateCrujiOrderDto, CreateCrujiWebOrderDto, EditCrujiOrderDto, CrujiCourierDto, CrujiLoginDto, CrujiExpenseDto, CrujiOpeningDto, CrujiPaymentDto, CrujiStockDto, PatchCrujiOrderDto, SaveCrujiProductDto } from "./dto/cruji.dto";
 import { TrackCrujiActivityDto } from "./dto/track-cruji-activity.dto";
 import { CrujiService } from "./cruji.service";
+import { CrujiSyncService } from "./cruji-sync.service";
+import { SaveCrujiSyncDto } from "./dto/cruji-sync.dto";
 
 // Cada usuario trabaja en su propio espacio (21/11/2026): el id del usuario de la sesion
 // es el espacio (workspace) de todo lo que lee o escribe.
@@ -15,7 +17,8 @@ type WsRequest = Request & { crujiUser?: CrujiUser };
 export class CrujiController {
   constructor(
     private readonly crujiService: CrujiService,
-    private readonly authService: CrujiAuthService
+    private readonly authService: CrujiAuthService,
+    private readonly syncService: CrujiSyncService
   ) {}
 
   // ---------------- Login (20/11/2026) ----------------
@@ -41,6 +44,19 @@ export class CrujiController {
   getState(@Req() request: WsRequest, @Query("since") since?: string) {
     const parsed = since !== undefined && since !== "" ? Number(since) : null;
     return this.crujiService.getState(request.crujiUser!.id, parsed !== null && Number.isInteger(parsed) ? parsed : null);
+  }
+
+  // Copia en el servidor de lo que la app guardaba solo en el equipo (29/12/2026): repartidores activos,
+  // caja inicial de cada delivery, historial de cierres, ultimo cierre, pedidos en pausa y preferencias.
+  @Get("sync")
+  listSync(@Req() request: WsRequest, @Query("since") since?: string) {
+    const parsed = since !== undefined && since !== "" ? Number(since) : null;
+    return this.syncService.list(request.crujiUser!.id, parsed !== null && Number.isFinite(parsed) ? parsed : null);
+  }
+
+  @Put("sync/:key")
+  saveSync(@Req() request: WsRequest, @Param("key") key: string, @Body() dto: SaveCrujiSyncDto) {
+    return this.syncService.save(request.crujiUser!.id, key, dto.value, dto.device);
   }
 
   // Mes (18/12/2026): pedidos del mes elegido + total por dia (se pide al entrar a la pestaña).
