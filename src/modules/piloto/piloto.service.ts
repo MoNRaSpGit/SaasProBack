@@ -91,8 +91,8 @@ export class PilotoService {
   ) {}
 
   // Nombre sugerido desde la base general para un codigo que este comercio no tiene (el precio lo pone la persona).
-  async suggestName(barcode: string): Promise<{ name: string | null }> {
-    return { name: await this.generalCatalog.suggest(barcode) };
+  async suggestName(barcode: string): Promise<{ name: string | null; price: number | null }> {
+    return this.generalCatalog.suggest(barcode);
   }
 
   async findByBarcode(barcode: string): Promise<{ item: PilotoProduct }> {
@@ -216,7 +216,7 @@ export class PilotoService {
       [name, barcode, normalizedBarcode, dto.price, dto.stock ?? 0, dto.status ?? "active"]
     );
     // Base general (28/12/2026): se anota sin esperar y sin poder frenar el alta (nunca lanza error).
-    void this.generalCatalog.feed("piloto", barcode, name);
+    void this.generalCatalog.feed("piloto", barcode, name, dto.price);
 
     const rows = await this.databaseService.query<PilotoProductRow[]>(
       `SELECT ${PRODUCT_COLUMNS}

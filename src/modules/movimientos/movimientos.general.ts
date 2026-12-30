@@ -22,11 +22,21 @@ export async function generalEvents(db: DatabaseService, dayLabel?: string): Pro
       `SELECT ${iso("created_at")} AS t, barcode, name, source, event FROM saas_general_product_log WHERE event = 'new' AND created_at >= ? AND created_at < ?`,
       [start, end]
     );
-    return rows.map((row) => ({
-      t: row.t,
-      label: "Producto nuevo en la base general",
-      detail: `${row.name} · ${row.barcode} · ${sourceLabel(row.source)}`
-    }));
+    const syncs = await db
+      .query<(RowDataPacket & { t: string; shop: string; added: number })[]>(
+        `SELECT ${iso("created_at")} AS t, shop, added FROM saas_general_sync_log WHERE added > 0 AND created_at >= ? AND created_at < ?`,
+        [start, end]
+      )
+      .catch(() => []);
+    return [
+      ...rows.map((row) => ({
+        t: row.t,
+        label: "Producto nuevo en la base general",
+        detail: `${row.name} · ${row.barcode} · ${sourceLabel(row.source)}`
+      })),
+      // Reparto de las 3:00 (30/12/2026): cuantos productos nuevos recibio cada comercio.
+      ...syncs.map((row) => ({ t: row.t, label: "Reparto de productos nuevos", detail: `${sourceLabel(row.shop)} recibió ${row.added}` }))
+    ];
   } catch {
     return []; // la tabla se crea con el primer producto nuevo
   }

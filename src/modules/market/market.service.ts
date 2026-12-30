@@ -72,8 +72,8 @@ export class MarketService {
   ) {}
 
   // Nombre sugerido desde la base general para un codigo que este comercio no tiene (el precio lo pone la persona).
-  async suggestName(barcode: string): Promise<{ name: string | null }> {
-    return { name: await this.generalCatalog.suggest(barcode) };
+  async suggestName(barcode: string): Promise<{ name: string | null; price: number | null }> {
+    return this.generalCatalog.suggest(barcode);
   }
 
   async findByBarcode(user: MarketUser, barcode: string): Promise<{ item: MarketProduct }> {
@@ -134,7 +134,7 @@ export class MarketService {
     );
     await this.eventsService.log(user, "product_created", `Alta de producto: ${name} a ${money(dto.price)}`);
     // Base general (28/12/2026): se anota sin esperar y sin poder frenar el alta (nunca lanza error).
-    void this.generalCatalog.feed(`market-${user.tenantSlug}`, barcode, name);
+    void this.generalCatalog.feed(`market-${user.tenantSlug}`, barcode, name, dto.price);
     return this.getProductOrThrow(user.tenantId, result.insertId);
   }
 

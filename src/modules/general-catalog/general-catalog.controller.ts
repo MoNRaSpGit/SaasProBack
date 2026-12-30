@@ -5,7 +5,7 @@ import { GeneralCatalogService } from "./general-catalog.service";
 // Puerta con CLAVE para los sistemas que tienen su propio servidor y su propia base (La Claudia): ahi no se
 // puede escribir directo en la base general, asi que llaman a estas dos rutas. La clave esta en la variable de
 // entorno GENERAL_CATALOG_API_KEY (encabezado x-general-key). Sin clave configurada, la puerta queda cerrada.
-// Solo codigo + nombre: nunca precio, stock ni fotos.
+// Codigo + nombre + precio de referencia (opcional): nunca stock ni fotos.
 @Controller("general-catalog")
 export class GeneralCatalogController {
   constructor(private readonly generalCatalog: GeneralCatalogService) {}
@@ -21,14 +21,14 @@ export class GeneralCatalogController {
   @Get("suggest/:barcode")
   async suggest(@Headers("x-general-key") key: string | undefined, @Param("barcode") barcode: string) {
     this.requireKey(key);
-    return { name: await this.generalCatalog.suggest(barcode) };
+    return this.generalCatalog.suggest(barcode);
   }
 
   @Post("feed")
   @HttpCode(200)
-  async feed(@Headers("x-general-key") key: string | undefined, @Body() body: { source?: string; barcode?: string; name?: string }) {
+  async feed(@Headers("x-general-key") key: string | undefined, @Body() body: { source?: string; barcode?: string; name?: string; price?: number }) {
     this.requireKey(key);
-    await this.generalCatalog.feed(String(body?.source ?? ""), String(body?.barcode ?? ""), String(body?.name ?? ""));
+    await this.generalCatalog.feed(String(body?.source ?? ""), String(body?.barcode ?? ""), String(body?.name ?? ""), Number(body?.price));
     return { ok: true };
   }
 }

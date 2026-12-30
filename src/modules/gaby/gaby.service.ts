@@ -92,8 +92,8 @@ export class GabyService {
   ) {}
 
   // Nombre sugerido desde la base general para un codigo que este comercio no tiene (el precio lo pone la persona).
-  async suggestName(barcode: string): Promise<{ name: string | null }> {
-    return { name: await this.generalCatalog.suggest(barcode) };
+  async suggestName(barcode: string): Promise<{ name: string | null; price: number | null }> {
+    return this.generalCatalog.suggest(barcode);
   }
 
   async findByBarcode(barcode: string): Promise<{ item: GabyProduct }> {
@@ -262,7 +262,7 @@ export class GabyService {
     );
 
     const product = this.mapProduct(rows[0]);
-    void this.generalCatalog.feed("gaby", barcode, name);
+    void this.generalCatalog.feed("gaby", barcode, name, dto.price);
     if (PRODUCT_LOOKUP_CACHE_ENABLED) {
       this.setProductLookupCache(normalizedBarcode, product);
     }
