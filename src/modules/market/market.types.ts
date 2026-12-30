@@ -89,6 +89,7 @@ export type MarketSalesSummary = {
   cashBoxes: MarketCashBox[];
   // Pagos que salieron de la caja hoy (pestana Pagos). Los completa el controlador.
   cashPayments?: MarketCashPayment[];
+  shiftClosures?: MarketShiftClosure[];
 };
 
 export type MarketClient = {
@@ -159,4 +160,15 @@ export type MarketShiftReport = {
   accountPayments: { clientName: string; amount: number }[];
   accountPaymentsTotal: number;
   totalOwed: number;
+};
+
+// Cierre de caja como movimiento del Panel (30/12/2026). El detalle completo sale de sessionReport.
+export type MarketShiftClosure = {
+  sessionId: number;
+  shiftName: string;
+  userName: string;
+  closedAt: string;
+  expectedCash: number;
+  countedCash: number | null;
+  difference: number | null;
 };

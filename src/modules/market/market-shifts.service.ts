@@ -5,7 +5,7 @@ import { CloseShiftDto, CreateCashPaymentDto, OpenShiftDto, SaveShiftsDto } from
 import { MarketEventsService } from "./market-events.service";
 import { tenantTable } from "./market-schema";
 import { buildDayRangeUtc, getBusinessDateLabel, getTodayDateLabel, lastDayCutUtc } from "./market.dateUtils";
-import type { MarketCashBox, MarketCashPayment, MarketShift, MarketShiftReport, MarketShiftSession, MarketUser } from "./market.types";
+import type { MarketCashBox, MarketCashPayment, MarketShift, MarketShiftClosure, MarketShiftReport, MarketShiftSession, MarketUser } from "./market.types";
 
 type ShiftRow = RowDataPacket & { id: number; name: string; sort_order: number; active: number };
 type SessionRow = RowDataPacket & {
@@ -304,6 +304,28 @@ export class MarketShiftsService {
       });
     }
     return boxes;
+  }
+
+  // Cierres de caja del dia para los Movimientos del Panel (30/12/2026). El administrador ve todos; el
+  // operario, los suyos (mismo criterio que el ticket).
+  async listClosures(user: MarketUser, dateLabel?: string): Promise<MarketShiftClosure[]> {
+    if (!user.features.includes("shifts")) return [];
+    const date = dateLabel || (await this.currentDayLabel(user.tenantId));
+    const { startIso, endIso } = buildDayRangeUtc(date);
+    const own = user.role === "admin" ? "" : " AND user_id = ?";
+    const rows = await this.databaseService.query<SessionRow[]>(
+      `SELECT ${SESSION_COLUMNS} FROM ${tenantTable(user.tenantId, "shift_sessions")} WHERE closed_at >= ? AND closed_at < ?${own} ORDER BY closed_at DESC, id DESC`,
+      own ? [startIso, endIso, user.userId] : [startIso, endIso]
+    );
+    return rows.map(mapSession).map((session) => ({
+      sessionId: session.id,
+      shiftName: session.shiftName,
+      userName: session.userName,
+      closedAt: session.closedAt as string,
+      expectedCash: session.expectedCash ?? 0,
+      countedCash: session.countedCash,
+      difference: session.difference
+    }));
   }
 
   private async getSession(tenantId: number, sessionId: number): Promise<MarketShiftSession> {

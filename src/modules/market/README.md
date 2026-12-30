@@ -40,7 +40,7 @@ Idempotente. Las claves NO se guardan en el repo. El login no distingue mayúscu
 
 - Roles: `admin` (dueño) y `operario` (empleado de mostrador).
   - operario: Productos (escáner), Stock, Clientes (cuenta corriente), Panel de control **sin la ganancia**
-    (el servidor manda `profitAmount: null`; la app muestra "•••"), abrir/cerrar SU turno.
+    (el servidor manda `profitAmount: null`; la app deja la cajita vacía), abrir/cerrar SU turno.
   - admin: todo lo anterior + ganancia, Mes, Turnos y caja, Monitoreo, borrar clientes.
 - Planes: hoy solo `full` (`market-plans.ts`). Los planes chicos se arman sacando funciones de
   `MARKET_PLANS`. El **backend verifica el plan y el rol en cada endpoint** (`auth.require(...)`);
@@ -51,7 +51,7 @@ Idempotente. Las claves NO se guardan en el repo. El login no distingue mayúscu
 - Los turnos son configurables por cliente (`PUT /market/shifts`, solo admin): Turno 1/2, Mañana/Noche...
 - Un operario, al entrar, elige turno y declara la **caja inicial**. Si el comercio tiene turnos
   configurados y el operario no abrió el suyo, **no puede vender** (409). El admin vende sin turno.
-- Cierre (`POST /market/shifts/close`): el operario cuenta el efectivo **a ciegas** (no ve lo esperado).
+- Cierre (`POST /market/shifts/close`): desde el 30/12/2026 el operario ve la cuenta hecha (lo que tiene que haber) antes de escribir lo contado; el ticket se imprime solo y el cierre queda en los Movimientos del Panel (`shiftClosures`).
   Esperado = caja inicial + ventas en efectivo + cobros de cuenta - pagos de la caja del turno.
 - Ticket de cierre (19/12/2026, `GET /market/shifts/sessions/:id/report`): ya cerrado, el operario ve
   e imprime el resumen de SU turno (incluye lo esperado y la diferencia). El admin lo reimprime desde

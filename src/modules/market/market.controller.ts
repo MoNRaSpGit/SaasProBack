@@ -172,15 +172,15 @@ export class MarketController {
     return this.marketService.cancelSale(user, id);
   }
 
-  // ---- Panel de control (todos; 18/12/2026 pedido explicito: la ganancia la ve tambien el operario) y Mes (solo administrador) ----
+  // ---- Panel de control (todos; desde el 30/12/2026 la ganancia la ve SOLO el administrador) y Mes (solo administrador) ----
 
   @Get("sales/summary")
   async getSalesSummary(@Headers("authorization") authorization: string | undefined, @Query("date") date?: string) {
     const user = await this.auth.require(authorization, { feature: "panel" });
-    const summary = await this.marketService.getSalesSummary(user.tenantId, date, true);
+    const summary = await this.marketService.getSalesSummary(user.tenantId, date, user.role === "admin");
     // Las cajas son del dia de hoy: si se mira otra fecha no se muestran.
-    const [cashBoxes, cashPayments] = await Promise.all([date ? [] : this.shiftsService.panelBoxes(user), this.shiftsService.listCashPayments(user.tenantId, date)]);
-    return { ...summary, cashBoxes, cashPayments };
+    const [cashBoxes, cashPayments, shiftClosures] = await Promise.all([date ? [] : this.shiftsService.panelBoxes(user), this.shiftsService.listCashPayments(user.tenantId, date), this.shiftsService.listClosures(user, date)]);
+    return { ...summary, cashBoxes, cashPayments, shiftClosures };
   }
 
   @Get("report/month")
