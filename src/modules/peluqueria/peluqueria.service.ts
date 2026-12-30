@@ -434,6 +434,15 @@ export class PeluqueriaService {
   }
 
   // Para contar en Movimientos (salon y usuario salen de la sesion).
+  // Extras del panel del dueño (30/12/2026): ganancia fija por turno y si tiene cuenta corriente.
+  async getOwnerExtras(salonId: number): Promise<{ turnPrice: number | null; accountsEnabled: boolean }> {
+    const rows = await this.databaseService.query<(RowDataPacket & { turn_price: number | null; accounts_enabled: number })[]>(
+      `SELECT turn_price, accounts_enabled FROM saas_peluqueria_salons WHERE id = ? LIMIT 1`,
+      [salonId]
+    );
+    return { turnPrice: rows[0]?.turn_price ?? null, accountsEnabled: Boolean(rows[0]?.accounts_enabled) };
+  }
+
   async recordOwnerEvent(salonId: number, userId: number, event: string): Promise<{ ok: true }> {
     await this.logEvent(salonId, userId, event);
     return { ok: true };

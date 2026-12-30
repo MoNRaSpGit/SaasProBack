@@ -917,7 +917,15 @@ export class MovimientosService {
       prices_hidden: "Ocultó los precios",
       prices_changed: "Cambió la lista de precios",
       day_closed: "Marcó un día que no trabaja",
-      day_opened: "Volvió a abrir un día"
+      day_opened: "Volvió a abrir un día",
+      // Cuenta corriente (30/12/2026).
+      account_added: "Cuenta corriente: anotó una deuda",
+      account_edited: "Cuenta corriente: cambió una deuda",
+      account_paid: "Cuenta corriente: anotó un pago",
+      account_undo: "Cuenta corriente: deshizo un pago",
+      account_removed: "Cuenta corriente: eliminó un cliente",
+      account_reminded: "Cuenta corriente: mandó un aviso por WhatsApp",
+      account_message: "Cuenta corriente: cambió el mensaje"
     };
     // La reserva a mano ya aparece como reserva (con otra etiqueta): el
     // evento solo sirve para marcarla.

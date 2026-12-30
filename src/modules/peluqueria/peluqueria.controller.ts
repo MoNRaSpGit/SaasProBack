@@ -29,6 +29,8 @@ import { SavePeluqueriaScheduleDto } from "./dto/save-peluqueria-schedule.dto";
 import { SavePeluqueriaThemeDto } from "./dto/save-peluqueria-theme.dto";
 import { SetPeluqueriaClosedDayDto, SetPeluqueriaClosedSlotDto, SetPeluqueriaOptionalOpenDto } from "./dto/set-closed-slot.dto";
 import { LoginPeluqueriaOwnerDto } from "./dto/login-peluqueria-owner.dto";
+import { PayPeluqueriaAccountDto, SavePeluqueriaAccountDto, SavePeluqueriaAccountMessageDto } from "./dto/peluqueria-accounts.dto";
+import { PeluqueriaAccountsService } from "./peluqueria-accounts.service";
 import { PeluqueriaAuthService } from "./peluqueria-auth.service";
 import { PeluqueriaService } from "./peluqueria.service";
 import { PeluqueriaOwner } from "./peluqueria.types";
@@ -85,7 +87,8 @@ function getClientIp(req: Request): string {
 export class PeluqueriaController {
   constructor(
     private readonly peluqueriaService: PeluqueriaService,
-    private readonly authService: PeluqueriaAuthService
+    private readonly authService: PeluqueriaAuthService,
+    private readonly accountsService: PeluqueriaAccountsService
   ) {}
 
   @Get("salons/:slug")
@@ -228,11 +231,12 @@ export class PeluqueriaController {
     // Con ?withCancels=1 (04/12/2026) vienen tambien las cancelaciones de
     // clientas, en el mismo refresco. Sin el parametro, igual que antes.
     if (withCancels !== "1") return this.peluqueriaService.listReservations(owner.salonId);
-    const [reservations, cancellations] = await Promise.all([
+    const [reservations, cancellations, extras] = await Promise.all([
       this.peluqueriaService.listReservations(owner.salonId),
-      this.peluqueriaService.listClientCancellations(owner.salonId)
+      this.peluqueriaService.listClientCancellations(owner.salonId),
+      this.peluqueriaService.getOwnerExtras(owner.salonId)
     ]);
-    return { reservations, cancellations };
+    return { reservations, cancellations, ...extras };
   }
 
   @Post("admin/reservations")
@@ -348,6 +352,55 @@ export class PeluqueriaController {
   ) {
     const owner = await this.requireOwner(authorization);
     return this.peluqueriaService.updateBarber(owner.salonId, id, dto, owner.id);
+  }
+
+  // ---- Cuenta corriente (30/12/2026): solo de SU local y si la tiene activada ----
+
+  @Get("admin/accounts")
+  async listAccounts(@Headers("authorization") authorization: string | undefined) {
+    return this.accountsService.list(await this.requireOwner(authorization));
+  }
+
+  @Post("admin/accounts")
+  async createAccount(@Headers("authorization") authorization: string | undefined, @Body() dto: SavePeluqueriaAccountDto) {
+    await this.accountsService.create(await this.requireOwner(authorization), dto);
+    return { ok: true };
+  }
+
+  @Put("admin/accounts-message")
+  async saveAccountMessage(@Headers("authorization") authorization: string | undefined, @Body() dto: SavePeluqueriaAccountMessageDto) {
+    await this.accountsService.saveMessage(await this.requireOwner(authorization), dto.message);
+    return { ok: true };
+  }
+
+  @Put("admin/accounts/:id")
+  async updateAccount(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number, @Body() dto: SavePeluqueriaAccountDto) {
+    await this.accountsService.update(await this.requireOwner(authorization), id, dto);
+    return { ok: true };
+  }
+
+  @Post("admin/accounts/:id/payments")
+  async payAccount(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number, @Body() dto: PayPeluqueriaAccountDto) {
+    await this.accountsService.pay(await this.requireOwner(authorization), id, dto);
+    return { ok: true };
+  }
+
+  @Delete("admin/accounts/:id/payments/last")
+  async undoAccountPayment(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number) {
+    await this.accountsService.undoLastPayment(await this.requireOwner(authorization), id);
+    return { ok: true };
+  }
+
+  @Post("admin/accounts/:id/reminded")
+  async accountReminded(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number) {
+    await this.accountsService.markReminded(await this.requireOwner(authorization), id);
+    return { ok: true };
+  }
+
+  @Delete("admin/accounts/:id")
+  async deleteAccount(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number) {
+    await this.accountsService.remove(await this.requireOwner(authorization), id);
+    return { ok: true };
   }
 
   private async requireOwner(authorization: string | undefined): Promise<PeluqueriaOwner> {

@@ -43,6 +43,8 @@ export function cleanGeneralName(raw: string): string | null {
   if (!/[a-záéíóúñü]/i.test(name)) return null;
   if (PLACEHOLDERS.test(name)) return null;
   if (/[<>]/.test(name) || /\btest\b/i.test(name)) return null;
+  // Nombres sin sentido (30/12/2026, pedido del usuario): "Fff", "jgggj", "sn", "prueba"... mejor no cargarlos.
+  if (/([a-zñ])\1{2,}/i.test(name) || /^(sn|s n|prueba.*|probando.*)$/i.test(name)) return null;
   return tidyNameCase(name);
 }
 
