@@ -13,7 +13,9 @@ export const ACTIVITY_SCREENS: Record<string, string> = {
   "joyas-inicio": "Joyas · Inicio",
   "joyas-vendedores": "Joyas · Vendedores",
   "gastos-resumen": "Mis gastos · Resumen",
-  "gastos-registro": "Mis gastos · Registro"
+  "gastos-registro": "Mis gastos · Registro",
+  "cuentas-deben": "Cuentas · Deben",
+  "cuentas-pagaron": "Cuentas · Pagaron"
 };
 
 // Sesiones por token opaco (mismo esquema que Market/gym). No hay registro publico: la duena crea

@@ -1,5 +1,7 @@
 import { Body, Controller, Delete, Get, Headers, HttpCode, HttpStatus, Param, ParseIntPipe, Patch, Post, Put, Query } from "@nestjs/common";
 import { ActivityJoyasDto, CreateDeliveryDto, CreateLedgerDto, CreateExpenseDto, CreateProductDto, CreateSaleDto, CreateSellerDto, LoginJoyasDto, UpdateProductDto, UpdateSellerDto, UpdateSettingsDto } from "./dto/joyas.dto";
+import { PayAccountDto, SaveAccountDto } from "./dto/joyas-accounts.dto";
+import { JoyasAccountsService } from "./joyas-accounts.service";
 import { JoyasAuthService } from "./joyas-auth.service";
 import { JoyasLedgerService } from "./joyas-ledger.service";
 import { JoyasReportsService } from "./joyas-reports.service";
@@ -16,7 +18,8 @@ export class JoyasController {
     private readonly auth: JoyasAuthService,
     private readonly service: JoyasService,
     private readonly reports: JoyasReportsService,
-    private readonly ledger: JoyasLedgerService
+    private readonly ledger: JoyasLedgerService,
+    private readonly accounts: JoyasAccountsService
   ) {}
 
   @HttpCode(HttpStatus.OK)
@@ -164,6 +167,56 @@ export class JoyasController {
     const user = await this.auth.require(authorization, { admin: true });
     await this.ledger.remove(id);
     await this.auth.logEvent("ledger_deleted", "", user.name);
+    return { ok: true };
+  }
+
+  // ---- Cuentas: lo que le deben los clientes (solo la duena) ----
+
+  @Get("accounts")
+  async listAccounts(@Headers("authorization") authorization: string | undefined) {
+    await this.auth.require(authorization, { admin: true });
+    return this.accounts.list();
+  }
+
+  @Post("accounts")
+  async createAccount(@Headers("authorization") authorization: string | undefined, @Body() dto: SaveAccountDto) {
+    await this.auth.require(authorization, { admin: true });
+    await this.accounts.create(dto);
+    return { ok: true };
+  }
+
+  @Put("accounts/:id")
+  async updateAccount(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number, @Body() dto: SaveAccountDto) {
+    await this.auth.require(authorization, { admin: true });
+    await this.accounts.update(id, dto);
+    return { ok: true };
+  }
+
+  @Post("accounts/:id/payments")
+  async payAccount(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number, @Body() dto: PayAccountDto) {
+    await this.auth.require(authorization, { admin: true });
+    await this.accounts.pay(id, dto);
+    return { ok: true };
+  }
+
+  @Delete("accounts/:id/payments/last")
+  async undoAccountPayment(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number) {
+    await this.auth.require(authorization, { admin: true });
+    await this.accounts.undoLastPayment(id);
+    return { ok: true };
+  }
+
+  @Post("accounts/:id/reminded")
+  async accountReminded(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number) {
+    await this.auth.require(authorization, { admin: true });
+    await this.accounts.markReminded(id);
+    return { ok: true };
+  }
+
+  @Delete("accounts/:id")
+  async deleteAccount(@Headers("authorization") authorization: string | undefined, @Param("id", ParseIntPipe) id: number) {
+    await this.auth.require(authorization, { admin: true });
+    await this.accounts.remove(id);
     return { ok: true };
   }
 
