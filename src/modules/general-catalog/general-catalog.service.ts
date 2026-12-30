@@ -14,8 +14,26 @@ const INTERNAL_TAGS = /^(?:ch|fd|che|verde)$/i; // marcas internas, sueltas entr
 const INTERNAL_NOTE = /\b(?:resolver|eliminar|revisar|borrar|add|img|imag|imagen|foto|tama[nñ]o|sin imagen)\b/i; // notas internas
 const PLACEHOLDERS = /^(producto manual|producto no encontrado|sin nombre|nuevo producto|s\/n)$/i;
 
+// Orden de mayusculas (30/12/2026, pedido del usuario): empieza con mayuscula y nada de TODO MAYUSCULA ni
+// mayusculas en el medio ("carAMELOS" -> "Caramelos"). Lo que ya esta bien ("Fideos Adria") no se toca, y
+// las siglas cortas (UHT, OCB) quedan si el resto del nombre no esta todo en mayusculas.
+const UPPER = "A-ZÁÉÍÓÚÜÑ";
+const LOWER = "a-záéíóúüñ";
+export function tidyNameCase(raw: string): string {
+  const allCaps = !new RegExp(`[${LOWER}]`).test(raw);
+  const name = raw.replace(new RegExp(`[${UPPER}${LOWER}]+`, "g"), (word, at: number) => {
+    const afterNumber = /\d\s*$/.test(raw.slice(0, at));
+    if (afterNumber && /^(?:gr|grs|g|ml|kg|cc|cm|un|uni|unidades|lts|lt)$/i.test(word)) return word.toLowerCase();
+    if (word.length === 1) return allCaps && !afterNumber ? word.toLowerCase() : word;
+    const shouting = new RegExp(`^[${UPPER}]+$`).test(word);
+    if (shouting) return allCaps || word.length > 3 ? word.toLowerCase() : word;
+    return word.charAt(0) + word.slice(1).toLowerCase();
+  });
+  return name.replace(new RegExp(`[${UPPER}${LOWER}]`), (first) => first.toUpperCase());
+}
+
 export function cleanGeneralName(raw: string): string | null {
-  let name = String(raw ?? "")
+  const name = String(raw ?? "")
     .replace(/\(([^)]*)\)/g, (all, inner: string) => (INTERNAL_NOTE.test(inner) || INTERNAL_TAGS.test(inner.trim()) ? " " : all))
     .replace(/\?+\s*$/, "")
     .replace(/\s+/g, " ")
@@ -24,8 +42,7 @@ export function cleanGeneralName(raw: string): string | null {
   if (!/[a-záéíóúñü]/i.test(name)) return null;
   if (PLACEHOLDERS.test(name)) return null;
   if (/[<>]/.test(name) || /\btest\b/i.test(name)) return null;
-  name = name.toLowerCase();
-  return name.charAt(0).toUpperCase() + name.slice(1);
+  return tidyNameCase(name);
 }
 
 export function validGeneralBarcode(raw: string): string | null {
