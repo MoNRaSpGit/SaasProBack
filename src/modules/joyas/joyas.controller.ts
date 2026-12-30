@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Headers, HttpCode, HttpStatus, Param, ParseIntPipe, Patch, Post, Put, Query } from "@nestjs/common";
 import { ActivityJoyasDto, CreateDeliveryDto, CreateLedgerDto, CreateExpenseDto, CreateProductDto, CreateSaleDto, CreateSellerDto, LoginJoyasDto, UpdateProductDto, UpdateSellerDto, UpdateSettingsDto } from "./dto/joyas.dto";
-import { PayAccountDto, SaveAccountDto } from "./dto/joyas-accounts.dto";
+import { PayAccountDto, SaveAccountDto, SaveAccountMessageDto } from "./dto/joyas-accounts.dto";
 import { JoyasAccountsService } from "./joyas-accounts.service";
 import { JoyasAuthService } from "./joyas-auth.service";
 import { JoyasLedgerService } from "./joyas-ledger.service";
@@ -182,6 +182,13 @@ export class JoyasController {
   async createAccount(@Headers("authorization") authorization: string | undefined, @Body() dto: SaveAccountDto) {
     await this.auth.require(authorization, { admin: true });
     await this.accounts.create(dto);
+    return { ok: true };
+  }
+
+  @Put("accounts-message")
+  async saveAccountMessage(@Headers("authorization") authorization: string | undefined, @Body() dto: SaveAccountMessageDto) {
+    await this.auth.require(authorization, { admin: true });
+    await this.accounts.saveMessage(dto.message);
     return { ok: true };
   }
 

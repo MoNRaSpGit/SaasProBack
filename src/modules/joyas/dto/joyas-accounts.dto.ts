@@ -30,6 +30,13 @@ export class SaveAccountDto {
   dueDate!: string;
 }
 
+// Mensaje de cobro por WhatsApp. Vacio = vuelve al de siempre.
+export class SaveAccountMessageDto {
+  @IsString()
+  @MaxLength(1000)
+  message!: string;
+}
+
 export class PayAccountDto {
   @IsString()
   @MinLength(8)

@@ -32,15 +32,20 @@ export class JoyasAccountsService {
   constructor(private readonly databaseService: DatabaseService) {}
 
   // Todas las que deben + las ultimas cobradas. La que vence antes va primero.
-  async list(): Promise<{ pending: JoyasAccount[]; paid: JoyasAccount[] }> {
+  async list(): Promise<{ pending: JoyasAccount[]; paid: JoyasAccount[]; message: string | null }> {
     const select = `SELECT a.id, a.name, a.phone, a.detail, a.amount, DATE_FORMAT(a.due_on, '%Y-%m-%d') AS due, ${day("a.reminded_at")} AS reminded, ${day("a.paid_at")} AS paid_on,
         (SELECT COALESCE(SUM(p.amount), 0) FROM saas_joyas_account_payments p WHERE p.account_id = a.id AND p.deleted_at IS NULL) AS paid
        FROM saas_joyas_accounts a WHERE a.deleted_at IS NULL`;
-    const [pending, paid] = await Promise.all([
+    const [pending, paid, settings] = await Promise.all([
       this.databaseService.query<Row[]>(`${select} AND a.paid_at IS NULL ORDER BY a.due_on, a.id LIMIT 1000`),
-      this.databaseService.query<Row[]>(`${select} AND a.paid_at IS NOT NULL ORDER BY a.paid_at DESC, a.id DESC LIMIT ${PAID_LIMIT}`)
+      this.databaseService.query<Row[]>(`${select} AND a.paid_at IS NOT NULL ORDER BY a.paid_at DESC, a.id DESC LIMIT ${PAID_LIMIT}`),
+      this.databaseService.query<(RowDataPacket & { account_message: string | null })[]>(`SELECT account_message FROM saas_joyas_settings WHERE id = 1`)
     ]);
-    return { pending: pending.map(mapRow), paid: paid.map(mapRow) };
+    return { pending: pending.map(mapRow), paid: paid.map(mapRow), message: settings[0]?.account_message ?? null };
+  }
+
+  async saveMessage(message: string): Promise<void> {
+    await this.databaseService.execute(`UPDATE saas_joyas_settings SET account_message = ? WHERE id = 1`, [message.trim() || null]);
   }
 
   async create(dto: SaveAccountDto): Promise<void> {
@@ -95,8 +100,13 @@ export class JoyasAccountsService {
     await this.touch(`UPDATE saas_joyas_accounts SET reminded_at = NOW() WHERE id = ? AND deleted_at IS NULL`, id);
   }
 
+  // Solo se elimina si ya no debe nada (pedido del usuario). Queda marcada, no se borra de verdad.
   async remove(id: number): Promise<void> {
-    await this.touch(`UPDATE saas_joyas_accounts SET deleted_at = NOW() WHERE id = ? AND deleted_at IS NULL`, id);
+    await this.databaseService.withTransaction(async (connection) => {
+      const { amount, paid } = await this.lock(connection, id);
+      if (paid < amount) throw new BadRequestException(`Tiene un saldo de $ ${Math.round(amount - paid)}. No se puede eliminar hasta que lo pague.`);
+      await connection.execute(`UPDATE saas_joyas_accounts SET deleted_at = NOW() WHERE id = ?`, [id]);
+    });
   }
 
   private async touch(sql: string, id: number): Promise<void> {
