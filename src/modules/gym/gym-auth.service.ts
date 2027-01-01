@@ -30,6 +30,12 @@ type GymSessionRow = RowDataPacket & {
 // scripts/create-gym-user.js.
 const SESSION_TTL_DAYS = 30;
 
+// Aplicacion en pausa (01/01/2027, pedido del usuario): el cliente Pablo M (workspace "pablom") pidio no usarla en
+// vacaciones y no se le cobra. Mientras este aca NO puede entrar (ni siquiera con una sesion que ya tuviera).
+// Para habilitarlo de nuevo: sacar "pablom" de esta lista y subir.
+const PAUSED_WORKSPACES = new Set<string>(["pablom"]);
+const PAUSED_MESSAGE = "Aplicación en pausa. Por consulta, comunicarse con 092-945-696.";
+
 @Injectable()
 export class GymAuthService {
   constructor(private readonly databaseService: DatabaseService) {}
@@ -50,6 +56,10 @@ export class GymAuthService {
       !!row && ((await compare(dto.password, row.password_hash)) || (await compare(dto.password.toLowerCase(), row.password_hash)));
     if (!row || !passwordMatches) {
       throw new UnauthorizedException("Usuario o contraseña incorrectos");
+    }
+    if (PAUSED_WORKSPACES.has(row.workspace_key)) {
+      await this.databaseService.execute(`DELETE FROM saas_gym_sessions WHERE user_id = ?`, [row.id]);
+      throw new UnauthorizedException(PAUSED_MESSAGE);
     }
 
     const token = randomBytes(32).toString("hex");
@@ -100,7 +110,12 @@ export class GymAuthService {
       `SELECT id, username, password_hash, full_name, workspace_key FROM saas_gym_users WHERE id = ? LIMIT 1`,
       [session.user_id]
     );
-    return userRows[0] ? this.mapUser(userRows[0]) : null;
+    const found = userRows[0];
+    if (found && PAUSED_WORKSPACES.has(found.workspace_key)) {
+      await this.logout(token);
+      throw new UnauthorizedException(PAUSED_MESSAGE);
+    }
+    return found ? this.mapUser(found) : null;
   }
 
   private mapUser(row: GymUserRow): GymUser {
