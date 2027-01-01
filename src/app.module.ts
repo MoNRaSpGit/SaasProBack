@@ -3,6 +3,7 @@ import { ConfigModule } from "@nestjs/config";
 import { ScheduleModule } from "@nestjs/schedule";
 import { AuthModule } from "./modules/auth/auth.module";
 import { AgroModule } from "./modules/agro/agro.module";
+import { AmrModule } from "./modules/amr/amr.module";
 import { AlquilerModule } from "./modules/alquiler/alquiler.module";
 import { CamisetasModule } from "./modules/camisetas/camisetas.module";
 import { CarnetModule } from "./modules/carnet/carnet.module";
@@ -97,6 +98,7 @@ import { RequestLoggingMiddleware } from "./shared/http/request-logging.middlewa
     TamboModule,
     GpsModule,
     AlquilerModule,
+    AmrModule,
     TallerModule,
     RetosModule,
     WhatsappModule
